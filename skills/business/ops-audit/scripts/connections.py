@@ -64,14 +64,18 @@ def exit_code(cmd, home, timeout):
     except (subprocess.TimeoutExpired, OSError): return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl): return None
+
+
 def http_health(base):
-    """GET <origin>/health with no credentials. Returns 'healthy', 'reachable', or None. Path, query and
-    user info in the configured URL are dropped, so nothing secret in it leaves this machine."""
+    """GET <origin>/health with no credentials and no redirects. Returns 'healthy', 'reachable', or None. Path,
+    query and user info in the configured URL are dropped, so nothing secret in it leaves this machine."""
     u = urllib.parse.urlsplit(base)
     if u.scheme not in ("http", "https") or not u.hostname: return None
     host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
     url = f"{u.scheme}://{host}{f':{u.port}' if u.port else ''}/health"
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(urllib.request.Request(url, method="GET"), timeout=PROBE_TIMEOUT) as r: return "healthy" if 200 <= r.status < 300 else "reachable"
     except urllib.error.HTTPError: return "reachable"

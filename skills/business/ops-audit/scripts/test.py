@@ -38,13 +38,15 @@ def connections(home, bindir, json_out=True, **env):
     assert out.returncode == 0, out.stderr
     return out
 def by_name(out): return {r['name']: r for r in json.loads(out.stdout) if r['kind'] != 'mcp'}
-def health_server(code):
+def health_server(code, location=None):
     """A loopback server answering every GET with `code`; records each path and whether credentials arrived."""
     seen = []
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             seen.append((self.path, self.headers.get('Authorization'), self.headers.get('Cookie')))
-            self.send_response(code); self.end_headers(); self.wfile.write(b'ok')
+            self.send_response(code)
+            if location: self.send_header('Location', location)
+            self.end_headers(); self.wfile.write(b'ok')
         def log_message(self, *a): pass
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -209,6 +211,15 @@ def main():
         srv, seen = health_server(503)
         try: assert by_name(connections(chome, ebin, EXECUTOR_URL=f'http://127.0.0.1:{srv.server_port}'))['executor']['status'] == 'reachable, health unknown'
         finally: srv.shutdown(); srv.server_close()
+        login, login_seen = health_server(200)
+        redir, _ = health_server(302, location=f'http://127.0.0.1:{login.server_port}/signin')
+        try:
+            row = by_name(connections(chome, ebin, EXECUTOR_URL=f'http://127.0.0.1:{redir.server_port}'))['executor']
+            assert row['status'] == 'reachable, health unknown', row
+            assert login_seen == [], 'redirects must not be followed off-origin'
+        finally:
+            redir.shutdown(); redir.server_close()
+            login.shutdown(); login.server_close()
         stub(ebin, 'docker', '[ "$1" = ps ] && echo executor')
         row = by_name(connections(chome, ebin))['executor']
         assert row['status'] == 'container up, not reachable' and row['where'] == 'docker container', row
