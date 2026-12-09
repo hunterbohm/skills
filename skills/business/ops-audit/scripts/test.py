@@ -4,7 +4,7 @@
 Seam under test: `workspace.py plan <workspace> [--full]` prints the plan as chat text or exits non-zero on any
 contract violation; `workspace.py step <workspace> <card> <status> --note ...` is the only writer of step status.
 """
-import copy, json, os, shutil, subprocess, sys, tempfile
+import copy, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +20,35 @@ def plan(directory, roadmap, state=STATE, *flags): return ws('plan', workspace(d
 def rejected(directory, roadmap, why, state=STATE):
     result = plan(directory, roadmap, state)
     assert result.returncode != 0 and result.stdout == '', why
+
+
+def stub(directory, name, body):
+    path = directory / name; path.write_text('#!/bin/sh\n' + body + '\n'); path.chmod(0o755); return path
+def quiet_bin(directory):
+    """A PATH directory that shadows the host's service managers, so probes see only what a test plants."""
+    directory.mkdir(exist_ok=True)
+    stub(directory, 'systemctl', 'exit 3'); stub(directory, 'launchctl', 'exit 0'); stub(directory, 'docker', 'exit 0')
+    return directory
+def closed_port():
+    s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close(); return port
+def connections(home, bindir, json_out=True, **env):
+    base = {k: v for k, v in os.environ.items() if k not in ('EXECUTOR_URL', 'EXECUTOR_MCP_URL')}
+    base.update({'PATH': f"{bindir}:/usr/bin:/bin", 'HOME': str(home), 'EXECUTOR_URL': f'http://127.0.0.1:{closed_port()}', **env})
+    out = subprocess.run([sys.executable, str(ROOT / 'scripts/connections.py'), 'inventory', '--home', str(home), *(['--json'] if json_out else [])], text=True, capture_output=True, env=base, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return out
+def by_name(out): return {r['name']: r for r in json.loads(out.stdout) if r['kind'] != 'mcp'}
+def health_server(code):
+    """A loopback server answering every GET with `code`; records each path and whether credentials arrived."""
+    seen = []
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get('Authorization'), self.headers.get('Cookie')))
+            self.send_response(code); self.end_headers(); self.wfile.write(b'ok')
+        def log_message(self, *a): pass
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, seen
 
 
 def main():
@@ -149,17 +178,63 @@ def main():
         (chome / '.claude.json').write_text(json.dumps({'mcpServers': {'gmail': {'command': 'x', 'env': {'TOKEN': 'sekrit-value-123'}}}}))
         (chome / '.codex/config.toml').write_text('[mcp_servers.linear]\ncommand = "x"\n[mcp_servers.notion]\ncommand = "y"\n')
         (chome / '.config/opencode/opencode.json').write_text(json.dumps({'mcp': {'exa': {'type': 'remote', 'url': 'https://example.com/mcp?key=sekrit-value-123'}}}))
-        cbin = d / 'cbin'; cbin.mkdir()
-        (cbin / 'composio').write_text('#!/bin/sh\necho "{\"email\":\"owner@example.com\"}"\n'); (cbin / 'composio').chmod(0o755)
-        (cbin / 'gog').write_text('#!/bin/sh\necho "no token" >&2; exit 1\n'); (cbin / 'gog').chmod(0o755)
-        cenv = dict(os.environ, PATH=f"{cbin}:/usr/bin:/bin", HOME=str(chome))
-        con = subprocess.run([sys.executable, str(ROOT / 'scripts/connections.py'), 'inventory', '--home', str(chome), '--json'], text=True, capture_output=True, env=cenv)
-        assert con.returncode == 0, con.stderr
+        cbin = quiet_bin(d / 'cbin')
+        stub(cbin, 'composio', 'echo "{\\"email\\":\\"owner@example.com\\"}"')
+        stub(cbin, 'gog', 'echo "no token" >&2; exit 1')
+        con = connections(chome, cbin)
         rows = json.loads(con.stdout); by = {(r['kind'], r['name']): r for r in rows}
         assert by[('cli', 'composio')]['status'] == 'signed in' and by[('cli', 'gog')]['status'] == 'present, not signed in', rows
         assert by[('mcp', 'gmail')]['harness'] == 'claude-code' and by[('mcp', 'linear')]['harness'] == 'codex' and by[('mcp', 'exa')]['harness'] == 'opencode', rows
         assert 'sekrit-value-123' not in con.stdout and 'owner@example.com' not in con.stdout, 'inventory prints names and states, never values'
         assert not any(r['name'] == 'xurl' for r in rows), 'absent CLIs are not listed'
+        assert not any(r['kind'] == 'service' for r in rows), 'no Executor or Agent Vault planted, none listed'
+        stub(cbin, 'composio', 'exit 1')
+        assert by_name(connections(chome, cbin))['composio']['status'] == 'present, not signed in', 'a legacy Composio install that lost its sign-in still shows'
+
+        # A self-hosted Executor shows as a service from its health endpoint, its Docker container, or its CLI.
+        ebin = quiet_bin(d / 'ebin')
+        srv, seen = health_server(200)
+        try:
+            row = by_name(connections(chome, ebin, EXECUTOR_URL=f'http://127.0.0.1:{srv.server_port}'))['executor']
+            assert row['kind'] == 'service' and row['status'] == 'running' and row['where'] == '$EXECUTOR_URL', row
+            assert seen == [('/health', None, None)], seen
+            seen.clear()
+            leaky = f'http://owner:sekrit-pass@127.0.0.1:{srv.server_port}/org/acme/mcp?key=sekrit-value-123'
+            out = connections(chome, ebin, EXECUTOR_MCP_URL=leaky)
+            row = by_name(out)['executor']
+            assert row['status'] == 'running' and row['where'] == '$EXECUTOR_MCP_URL', row
+            assert seen == [('/health', None, None)], 'the probe drops path, query and user info and sends no credentials'
+            for word in ('sekrit', 'owner', '/org/acme'): assert word not in out.stdout, word
+        finally: srv.shutdown(); srv.server_close()
+        srv, seen = health_server(503)
+        try: assert by_name(connections(chome, ebin, EXECUTOR_URL=f'http://127.0.0.1:{srv.server_port}'))['executor']['status'] == 'reachable, health unknown'
+        finally: srv.shutdown(); srv.server_close()
+        stub(ebin, 'docker', '[ "$1" = ps ] && echo executor')
+        row = by_name(connections(chome, ebin))['executor']
+        assert row['status'] == 'container up, not reachable' and row['where'] == 'docker container', row
+        stub(ebin, 'docker', 'exit 1'); stub(ebin, 'executor', 'touch "$0.ran"')
+        row = by_name(connections(chome, ebin))['executor']
+        assert row['status'] == 'installed, not running' and row['where'] == 'cli on PATH', row
+        assert not (ebin / 'executor.ran').exists(), 'the Executor CLI is detected, never run'
+        assert 'service executor' in connections(chome, ebin, json_out=False).stdout, 'the chat table lists services'
+
+        # An Agent Vault broker shows from its CLI sign-in and its systemd or launchd service; the secret wrapper is never run.
+        vbin = quiet_bin(d / 'vbin')
+        stub(vbin, 'agent-vault', 'echo "$@" >> "$0.calls"; echo owner@example.com')
+        stub(vbin, 'systemctl', '[ "$1" = --user ] && [ "$4" = agent-vault.service ] && exit 0; exit 3')
+        stub(vbin, 'secrets', 'touch "$0.ran"')
+        out = connections(chome, vbin); rows = by_name(out)
+        assert rows['agent-vault']['status'] == 'running, signed in' and rows['agent-vault']['where'].startswith('systemd service'), rows['agent-vault']
+        assert (vbin / 'agent-vault.calls').read_text() == 'account whoami\n', 'only the read-only whoami runs'
+        assert 'owner@example.com' not in out.stdout, 'sign-in identity is never printed'
+        assert rows['secrets']['status'] == 'present' and not (vbin / 'secrets.ran').exists(), 'the secret wrapper is detected, never run'
+        stub(vbin, 'agent-vault', 'exit 1'); stub(vbin, 'systemctl', 'exit 3')
+        assert by_name(connections(chome, vbin))['agent-vault']['status'] == 'not running, not signed in'
+        lbin = quiet_bin(d / 'lbin'); stub(lbin, 'launchctl', 'printf "PID\\tStatus\\tLabel\\n412\\t0\\tcom.example.agent-vault\\n"')
+        row = by_name(connections(chome, lbin))['agent-vault']
+        assert row['status'] == 'running' and row['where'] == 'launchd service', row
+        stub(lbin, 'launchctl', 'printf "PID\\tStatus\\tLabel\\n-\\t0\\tcom.example.agent-vault\\n"')
+        assert 'agent-vault' not in by_name(connections(chome, lbin)), 'a loaded but stopped launchd job with no CLI is not a broker'
 
         # Digests are bounded and redacted; the self-test covers every parser.
         assert subprocess.run([sys.executable, str(ROOT / 'scripts/digest.py'), '--self-test'], text=True, capture_output=True).returncode == 0

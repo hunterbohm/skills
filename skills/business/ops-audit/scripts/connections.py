@@ -4,16 +4,18 @@
   connections.py inventory [--home DIR] [--json]
   connections.py inventory --host <ssh alias> [--json]      # runs this same file on the remote host
 
-Three kinds: connector and vendor CLIs on PATH with their sign-in state, MCP servers configured per
-harness, and secret stores. Values, tokens, URLs with keys, and account identities are never printed;
-a status command's output is used only for its exit code.
+Four kinds: connector and vendor CLIs on PATH with their sign-in state, MCP servers configured per
+harness, secret stores, and connector services (a self-hosted Executor, an Agent Vault broker).
+Values, tokens, URLs with keys, and account identities are never printed; a status command's output
+is used only for its exit code, and a service probe sends no credentials and prints no URL from the
+environment, only the variable's name.
 """
 from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys
+import argparse, json, os, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
 
 # name, status command (read-only, exit 0 means signed in), what it is
 CLIS = [
-    ("composio", ["composio", "whoami"], "connector layer for many apps"),
+    ("composio", ["composio", "whoami"], "connector layer for many apps (Composio)"),
     ("gog", ["gog", "auth", "list"], "Google CLI: Gmail, Calendar, Drive"),
     ("gh", ["gh", "auth", "status"], "GitHub CLI"),
     ("glab", ["glab", "auth", "status"], "GitLab CLI"),
@@ -30,7 +32,10 @@ CLIS = [
     ("bw", ["bw", "status"], "secret store (Bitwarden)"),
     ("vault", ["vault", "token", "lookup"], "secret store (HashiCorp)"),
     ("doppler", ["doppler", "me"], "secret store (Doppler)"),
+    ("secrets", None, "secret wrapper CLI (runs commands without exposing keys)"),
 ]
+EXECUTOR_DEFAULT = "http://127.0.0.1:4788"   # Executor's default loopback address
+PROBE_TIMEOUT = 2
 # harness, config file relative to home, how to read server names
 MCP_CONFIGS = [
     ("claude-code", ".claude.json", "json:mcpServers"),
@@ -46,13 +51,78 @@ MCP_CONFIGS = [
 def cli_rows(home):
     rows = []
     for name, cmd, what in CLIS:
-        if not shutil.which(cmd[0]): continue
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12, env=dict(os.environ, HOME=home))
-            status = "signed in" if proc.returncode == 0 else "present, not signed in"
-        except (subprocess.TimeoutExpired, OSError): status = "present, state unknown"
-        rows.append({"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(cmd[0])})
+        if not shutil.which(cmd[0] if cmd else name): continue
+        status = exit_code(cmd, home, 12) if cmd else None
+        status = "present" if cmd is None else {0: "signed in", None: "present, state unknown"}.get(status, "present, not signed in")
+        rows.append({"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(cmd[0] if cmd else name)})
     return rows
+
+
+def exit_code(cmd, home, timeout):
+    """Run a read-only status command and keep only its exit code; None when it cannot run."""
+    try: return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, HOME=home)).returncode
+    except (subprocess.TimeoutExpired, OSError): return None
+
+
+def http_health(base):
+    """GET <origin>/health with no credentials. Returns 'healthy', 'reachable', or None. Path, query and
+    user info in the configured URL are dropped, so nothing secret in it leaves this machine."""
+    u = urllib.parse.urlsplit(base)
+    if u.scheme not in ("http", "https") or not u.hostname: return None
+    host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
+    url = f"{u.scheme}://{host}{f':{u.port}' if u.port else ''}/health"
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(urllib.request.Request(url, method="GET"), timeout=PROBE_TIMEOUT) as r: return "healthy" if 200 <= r.status < 300 else "reachable"
+    except urllib.error.HTTPError: return "reachable"
+    except (urllib.error.URLError, OSError, ValueError): return None
+
+
+def executor_row(home):
+    """A self-hosted Executor: its health endpoint, a Docker container named executor, or its CLI."""
+    signals, health = [], None
+    targets = [("$EXECUTOR_URL", os.environ["EXECUTOR_URL"])] if os.environ.get("EXECUTOR_URL") else [("127.0.0.1:4788", EXECUTOR_DEFAULT)]
+    if os.environ.get("EXECUTOR_MCP_URL"): targets.append(("$EXECUTOR_MCP_URL", os.environ["EXECUTOR_MCP_URL"]))
+    for label, base in targets:
+        h = http_health(base)
+        if h: signals.append(label); health = "healthy" if "healthy" in (h, health) else h
+    container = False
+    if shutil.which("docker"):
+        try:
+            out = subprocess.run(["docker", "ps", "--filter", "name=executor", "--format", "{{.Names}}"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            container = out.returncode == 0 and any(re.fullmatch(r"[\w.-]*executor[\w.-]*", n.strip()) for n in out.stdout.splitlines())
+        except (subprocess.TimeoutExpired, OSError): pass
+    if container: signals.append("docker container")
+    if shutil.which("executor"): signals.append("cli on PATH")
+    if not signals: return []
+    status = {"healthy": "running", "reachable": "reachable, health unknown"}.get(health) or ("container up, not reachable" if container else "installed, not running")
+    return [{"kind": "service", "name": "executor", "status": status, "what": "Executor: connector host for apps and accounts over MCP", "harness": None, "where": ", ".join(signals)}]
+
+
+def service_active(name, home):
+    """Is a background service with this name running under systemd (system or user) or launchd?"""
+    if shutil.which("systemctl"):
+        for scope in ([], ["--user"]):
+            if exit_code(["systemctl", *scope, "is-active", "--quiet", f"{name}.service"], home, 5) == 0: return "systemd"
+    if shutil.which("launchctl"):
+        try:
+            out = subprocess.run(["launchctl", "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            for line in out.stdout.splitlines():
+                parts = line.split("\t") if "\t" in line else line.split()
+                if len(parts) >= 3 and name in parts[-1] and parts[0].strip() not in ("-", ""): return "launchd"
+        except (subprocess.TimeoutExpired, OSError): pass
+    return None
+
+
+def agent_vault_row(home):
+    """An Agent Vault credential broker: its CLI with sign-in state, and its background service."""
+    cli = shutil.which("agent-vault")
+    manager = service_active("agent-vault", home)
+    if not cli and not manager: return []
+    signed = exit_code(["agent-vault", "account", "whoami"], home, 12) == 0 if cli else False
+    status = ", ".join(x for x in ("running" if manager else "not running", "signed in" if signed else ("not signed in" if cli else "")) if x)
+    where = ", ".join(x for x in (f"{manager} service" if manager else "", cli or "") if x)
+    return [{"kind": "service", "name": "agent-vault", "status": status, "what": "Agent Vault: credential broker that attaches keys for agents", "harness": None, "where": where}]
 
 
 def mcp_names(path, how):
@@ -87,7 +157,7 @@ def mcp_rows(home):
 
 def inventory(home):
     home = os.path.abspath(os.path.expanduser(home))
-    return cli_rows(home) + mcp_rows(home)
+    return cli_rows(home) + executor_row(home) + agent_vault_row(home) + mcp_rows(home)
 
 
 def table(rows, host):
@@ -95,7 +165,7 @@ def table(rows, host):
     out = [f"Account connections on {host}:"]
     for r in rows:
         who = f" ({r['harness']})" if r["harness"] else ""
-        out.append(f"  {r['kind']:<4} {r['name']:<12} {r['status']:<24} {r['what']}{who}")
+        out.append(f"  {r['kind']:<7} {r['name']:<12} {r['status']:<26} {r['what']}{who}")
     return "\n".join(out) + "\n"
 
 
