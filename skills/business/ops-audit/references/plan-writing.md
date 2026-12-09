@@ -43,7 +43,7 @@ Write each step the way the owner would say it back.
 
 ## What you can reach
 
-Before writing steps, list what you can use by name: the connections inventory (connector CLIs, MCP servers, secret stores), the skills in this session, and the machines the harness inventory reached. A step the agent will do must name which of those it will use, in `do` or in the proposal message. When a step would need something you do not have, do not drop it and do not ask the owner to do it by hand: write it as an `extensions` entry, `add` in the owner's words (a connection to their mail, a browser the agent can drive, a second machine, a skill) and `unlocks` as the step or time it would save. The read-back prints these under "If you add:" so the owner can grow the agent on purpose.
+Before writing steps, list what you can use by name: the connections inventory (connector CLIs, MCP servers, secret stores, connector services such as Executor or Agent Vault), the skills in this session, and the machines the harness inventory reached. A step the agent will do must name which of those it will use, in `do` or in the proposal message. When a step would need something you do not have, do not drop it and do not ask the owner to do it by hand: write it as an `extensions` entry, `add` in the owner's words (a connection to their mail, a browser the agent can drive, a second machine, a skill) and `unlocks` as the step or time it would save. The read-back prints these under "If you add:" so the owner can grow the agent on purpose.
 
 ## Read back
 
