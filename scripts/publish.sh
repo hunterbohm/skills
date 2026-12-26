@@ -25,7 +25,7 @@ esac
 python3 scripts/generate-catalog.py
 npm run --silent validate
 
-if [ -z "$(git status --porcelain)" ] && [ "$branch" = "main" ]; then
+if [ -z "$(git status --porcelain)" ] && [ "$branch" = "main" ] && [ -z "$(git log --oneline origin/main..main)" ]; then
   echo "nothing to publish"
   exit 0
 fi
@@ -33,6 +33,7 @@ fi
 if [ "$branch" = "main" ]; then
   branch="publish/$(date +%Y%m%d-%H%M%S)"
   git checkout -q -b "$branch"
+  git branch -q -f main origin/main  # a commit already made on main travels on this branch; left on main it would block the fast-forward below
 fi
 if [ -n "$(git status --porcelain)" ]; then
   git add -A
