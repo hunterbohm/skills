@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     run('init', 'prices')
     prices = data / 'prices/advisory.json'
     before = prices.read_bytes()
-    for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start', '00/2 weeks to start']:
+    for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start', '00/2 weeks to start', '0/2 weeks to start', 'price=0/2 people']:
         refused = run('append', 'prices', '--branch', 'advise', '--summary', damaged, ok=False)
         assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
         run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', damaged, ok=False)
@@ -88,6 +88,8 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--framework', 'y', '--allow-unresolved', ok=False)
     twice = run('append', 'prices', '--branch', 'advise', '--allow-unresolved', '--stdin', stdin='summary: x\ncorrection: no schools\ncorrection: no clinics\n', ok=False)
     assert "two 'correction:' lines" in twice.stderr, twice.stderr
+    twice = run('append', 'prices', '--branch', 'advise', '--allow-unresolved', '--stdin', stdin='summary: x\nmodel: price=$97\nmodel: price = $197\n', ok=False)
+    assert "two values for 'price'" in twice.stderr, twice.stderr
     run('resolve', 'prices', '--index', '-1', '--status', 'done', '--result', 'x', ok=False)
     assert prices.read_bytes() == before
     # A long history: corrections and open advice come first, old records are counted, --all prints everything.

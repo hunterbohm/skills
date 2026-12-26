@@ -31,8 +31,9 @@ CONSTRAINTS = ("leads", "sales", "delivery", "profit", "offer", "focus")
 STATUSES = ("open", "tried", "done", "dropped")
 FIT = ("direct", "translate", "override")
 
-# What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo".
-SHELL_ATE_PRICE = re.compile(r"(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{2,3}/|0/(?!\d))")
+# What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo". A count such as
+# "0/10 replies" is fine, but "0/2 weeks" and a fact "price=0/2" may be what is left of "$50/2".
+SHELL_ATE_PRICE = re.compile(r"=\s*0{1,3}/|(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{2,3}/|0/(?!\d)|0/\d+[\s-]*(?:hour|day|week|month|year))")
 FIELDS = {"branch", "summary", "constraint", "evidence", "action", "framework", "fit", "model", "correction", "index", "status", "result"}
 HISTORY = ("constraint_history", "prescriptions", "runs")
 RECENT = 3
@@ -272,10 +273,14 @@ def cmd_append(args) -> None:
             f"{', '.join(map(str, unresolved))} have no recorded result. "
             "Resolve only when the owner supplies an outcome, or pass --allow-unresolved "
             "when prior advice is unrelated or its result is unavailable.")
+    named = set()
     for pair in args.model or []:
         key, _, value = (part.strip() for part in pair.partition("="))
         if not _:
             die(f"--model expects key=value, got '{pair}'")
+        if key in named:
+            die(f"two values for '{key}', nothing was saved. Send one")
+        named.add(key)
         data["model"][key] = value
         data["model"]["as_of"] = today()
     if args.fit:
