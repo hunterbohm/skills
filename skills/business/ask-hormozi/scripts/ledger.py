@@ -105,6 +105,10 @@ def resolve_root(require_exists: bool = True) -> pathlib.Path:
         die("no advisory root recorded. Ask the owner where ledgers should live, "
             "then run: ledger.py root --set <path>", 3)
     root = external_state_path(pathlib.Path(raw))
+    if require_exists and not root.is_dir() and os.environ.get("ASK_HORMOZI_ADVISORY_ROOT"):
+        die(f"the folder in $ASK_HORMOZI_ADVISORY_ROOT does not exist: {root}\n"
+            "        If it is new, create it and run this again. If it should already hold history, "
+            "it moved or its drive is not mounted: ask the owner, never start an empty one.", 3)
     if require_exists and not root.is_dir():
         die(f"recorded advisory root does not exist: {root}\n"
             "        Ask the owner again, then re-record it with root --set "
@@ -132,7 +136,7 @@ def fields_from_stdin(argv: list[str]) -> list[str]:
 
 
 def check_prices(args) -> None:
-    texts = [args.summary, args.evidence, args.action, args.correction, *(args.model or [])] if args.cmd == "append" else [args.result]
+    texts = [args.summary, args.evidence, args.action, args.framework, args.correction, *(args.model or [])] if args.cmd == "append" else [args.result]
     damaged = [text for text in texts if text and SHELL_ATE_PRICE.search(text)]
     if damaged and not args.as_written:
         die("a price looks cut off by the shell, nothing was saved:\n          " + "\n          ".join(damaged) +
@@ -202,11 +206,6 @@ def cmd_list(args) -> None:
 
 
 def cmd_init(args) -> None:
-    named = os.environ.get("ASK_HORMOZI_ADVISORY_ROOT")
-    if named:  # The caller chose this folder. Its parent must exist: an unmounted drive must not get an empty second history.
-        root = external_state_path(pathlib.Path(named))
-        if root.parent.is_dir():
-            root.mkdir(exist_ok=True)
     p = ledger_path(args.slug)
     if p.exists():
         die(f"a ledger already exists at {p} — open it instead of starting a new one")
@@ -235,7 +234,7 @@ def cmd_open(args) -> None:
         return
     # What must shape the answer comes first, one record per line: a reader that stops early still sees the corrections.
     view = {key: data[key] for key in ("business", "fit", "corrections", "model", "_open_prescriptions")}
-    constraints = [c["constraint"] for c in data["constraint_history"] if isinstance(c, dict) and c.get("constraint")]
+    constraints = [c["constraint"] for c in data["constraint_history"] if isinstance(c, dict) and isinstance(c.get("constraint"), str)]
     view["_constraint_counts"] = {c: constraints.count(c) for c in dict.fromkeys(constraints)}
     older = {key: len(data[key]) - RECENT for key in HISTORY if len(data[key]) > RECENT}
     if older:

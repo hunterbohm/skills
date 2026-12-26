@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start']:
         refused = run('append', 'prices', '--branch', 'advise', '--summary', damaged, ok=False)
         assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
+        run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', damaged, ok=False)
     assert prices.read_bytes() == before
     text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nmodel: price=$4,500/month\n"
     saved = run('append', 'prices', '--branch', 'advise', '--stdin', stdin=text)
@@ -90,7 +91,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     # A long history: corrections and open advice come first, old records are counted, --all prints everything.
     long = json.loads(prices.read_text())
     long['corrections'] = [{'date': '2026-01-01', 'rule': 'Do not propose schools as buyers.'}]
-    long['constraint_history'] = [{'date': '2026-01-01', 'constraint': 'leads', 'evidence': f'week {n}'} for n in range(40)]
+    long['constraint_history'] = [{'date': '2026-01-01', 'constraint': 'leads', 'evidence': f'week {n}'} for n in range(40)] + [{'constraint': ['leads']}]
     long['runs'] = [{'date': '2026-01-01', 'branch': 'advise', 'summary': f'run {n}'} for n in range(40)]
     prices.write_text(json.dumps(long))
     printed = run('open', 'prices').stdout
@@ -105,9 +106,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     (base / 'odd/ask-hormozi').mkdir(parents=True)
     (base / 'odd/ask-hormozi/config.json').write_text('[]')
     assert run('root', overrides={'XDG_CONFIG_HOME': str(base / 'odd')}, ok=False).returncode == 2
-    # init makes the folder the caller named, but never below a missing parent such as an unmounted drive.
-    run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'named')})
-    assert (base / 'named/new/advisory.json').is_file()
-    run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'drive/ledgers')}, ok=False)
-    assert not (base / 'drive').exists()
+    # A named folder that is missing may be an unmounted drive: say so, create nothing, leave the recorded root alone.
+    missing = run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'drive')}, ok=False)
+    assert missing.returncode == 3 and 'root --set' not in missing.stderr and not (base / 'drive').exists(), missing.stderr
 print('Ask Hormozi external-state tests passed: replacement, context/history preservation, unsafe roots, config, symlinks, prices and long histories')
