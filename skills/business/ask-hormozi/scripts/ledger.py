@@ -23,6 +23,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import sys
 
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -87,6 +88,8 @@ def write_json(path: pathlib.Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = external_state_path(path.with_suffix(path.suffix + ".tmp"))
     tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if path.exists():
+        shutil.copymode(path, tmp)  # a ledger the owner made private stays private
     tmp.replace(path)
 
 

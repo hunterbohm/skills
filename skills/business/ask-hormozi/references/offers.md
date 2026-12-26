@@ -47,8 +47,9 @@ Choose the narrowest risk reversal the business can honor:
 
 - **Unconditional:** Appropriate only when abuse and fulfillment exposure are controlled.
 - **Conditional:** Tie relief to customer actions the business can verify.
-- **Service-level:** Continue or repeat work when a defined process milestone is missed.
 - **Anti-guarantee:** State clearly why no refund promise is appropriate.
+- **Implied or performance-based:** Take payment only when a measured result arrives, as a share of it or a fee per result.
+- **Service-level** (this skill's addition, not one of Hormozi's four): Continue or repeat work when a defined process milestone is missed.
 
 Guarantee controllable process or service commitments. Do not guarantee medical, legal, financial, employment, admissions, or other outcomes controlled by third parties or uncertain events.
 
