@@ -39,6 +39,10 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     assert opened['model']['offer'] == 'Roof replacements'
     assert opened['_open_prescriptions'][0]['action'] == 'Check margin'
     assert state.read_bytes() == state_before and config.read_bytes() == config_before
+    # Neither a second start nor a moved folder may replace or hide saved history.
+    run('init', 'fictional-roofing', ok=False)
+    run('root', '--set', str(base / 'elsewhere'), ok=False)
+    assert state.read_bytes() == state_before and config.read_bytes() == config_before
     run('validate', 'fictional-roofing')
     run('append', 'fictional-roofing', '--branch', 'advise', '--summary', 'New question', '--allow-unresolved')
     assert json.loads(state.read_text())['prescriptions'] == json.loads(state_before)['prescriptions']
