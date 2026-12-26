@@ -7,41 +7,41 @@
 Four kinds: connector and vendor CLIs on PATH with their sign-in state, MCP servers configured per
 harness, secret stores, and connector services (a self-hosted Executor, an Agent Vault broker).
 Values, tokens, URLs with keys, and account identities are never printed. A status command's text is
-dropped; only its exit code counts, and for two CLIs whether it printed anything. A service probe sends
-no credentials and prints no URL from the environment, only the variable's name.
+dropped; only its exit code counts, and for four CLIs whether it says that nobody is signed in. A service
+probe sends no credentials and prints no URL from the environment, only the variable's name.
 """
 from __future__ import annotations
 import argparse, collections, json, os, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-# name, status command (read-only, exit 0 means signed in; [] when none tells signed in from signed out), what it is
+# name, status command (read-only, exit 0 means signed in; [] when none is safe to run or tells signed in from signed out), what it is
 CLIS = [
     ("composio", ["composio", "whoami"], "connector layer for many apps (Composio)"),
     ("gog", ["gog", "auth", "list"], "Google CLI: Gmail, Calendar, Drive"),
     ("gh", ["gh", "auth", "status"], "GitHub CLI"),
     ("glab", ["glab", "auth", "status"], "GitLab CLI"),
-    ("xurl", ["xurl", "auth", "status"], "X API CLI"),
+    ("xurl", [], "X API CLI"),
     ("gcloud", ["gcloud", "auth", "list", "--format=value(account)"], "Google Cloud CLI"),
     ("az", ["az", "account", "show"], "Azure CLI"),
     ("vercel", ["vercel", "whoami"], "Vercel CLI"),
     ("wrangler", ["wrangler", "whoami"], "Cloudflare CLI"),
     ("stripe", [], "Stripe CLI"),
-    ("slack", ["slack", "auth", "list"], "Slack CLI"),
+    ("slack", [], "Slack CLI, or on Linux the desktop app"),   # they share the name, and a status command would open the app
     ("himalaya", [], "IMAP mail CLI"),
-    ("infisical", ["infisical", "user", "get", "token"], "secret store"),
+    ("infisical", [], "secret store"),   # with nobody signed in, `user get token` starts a sign-in by itself
     ("op", ["op", "account", "list"], "secret store (1Password)"),
     ("bw", ["bw", "login", "--check"], "secret store (Bitwarden)"),
     ("vault", ["vault", "token", "lookup"], "secret store (HashiCorp)"),
     ("doppler", ["doppler", "me"], "secret store (Doppler)"),
     ("secrets", None, "secret wrapper CLI (runs commands without exposing keys)"),
 ]
-EMPTY_IS_SIGNED_OUT = ("gcloud", "op")   # these list accounts: with none they print nothing and still exit 0
+EMPTY_IS_SIGNED_OUT = ("gcloud", "op", "gog")   # these list accounts: with none they print nothing and still exit 0
+SAYS_SIGNED_OUT = {"wrangler": b"not authenticated"}   # says so and still exits 0
 EXECUTOR_DEFAULT = "http://127.0.0.1:4788"   # Executor's default loopback address
 PROBE_TIMEOUT = 2
 # harness, config file relative to home, how to read server names
 MCP_CONFIGS = [
     ("claude-code", ".claude.json", "claude:mcpServers"),
-    ("claude-code", ".claude/settings.json", "json:mcpServers"),
     ("codex", ".codex/config.toml", "toml:mcp_servers"),
     ("opencode", ".config/opencode/opencode.json", "json:mcp"),
     ("cursor", ".cursor/mcp.json", "json:mcpServers"),
@@ -52,16 +52,17 @@ MCP_CONFIGS = [
 
 def cli_row(name, cmd, what, home):
     if not shutil.which(name): return []
-    status = exit_code(cmd, home, 12, name in EMPTY_IS_SIGNED_OUT) if cmd else None
+    status = exit_code(cmd, home, 12, name in EMPTY_IS_SIGNED_OUT, SAYS_SIGNED_OUT.get(name)) if cmd else None
     status = "present" if cmd is None else {0: "signed in", None: "present, state unknown"}.get(status, "present, not signed in")
     return [{"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(name)}]
 
 
-def exit_code(cmd, home, timeout, empty_fails=False):
+def exit_code(cmd, home, timeout, empty_fails=False, signed_out=None):
     """Run a read-only status command and keep only its exit code; None when it cannot run."""
     try: done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, env=dict(os.environ, HOME=home))
     except (subprocess.TimeoutExpired, OSError): return None
-    return 1 if empty_fails and not done.stdout.strip() else done.returncode
+    said_no = empty_fails and not done.stdout.strip() or signed_out and signed_out in done.stdout + done.stderr
+    return 1 if said_no else done.returncode
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
