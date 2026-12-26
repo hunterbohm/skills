@@ -76,7 +76,7 @@ Retrieve one framework guide and only the needed entries from its evidence route
 | Leads, outreach, content, ads, referrals, lead magnets | `references/leads.md` | `references/evidence/leads.md` |
 | Cash flow, payback, upsells, downsells, continuity | `references/money-models.md` | `references/evidence/money-models.md` |
 | Close rate, objections, follow-up, scripts, sales team | `references/sales.md` | `references/evidence/sales.md` |
-| Retention, hiring, team, founder bottleneck, LTGP:CAC | `references/scaling.md` | `references/evidence/scaling.md` |
+| Retention, hiring, team, founder bottleneck, LTGP:CAC | `references/scaling.md` | `references/evidence/scaling.md`; add `references/evidence/money-models.md` for LTGP:CAC |
 | Brand, content engine, personal versus company brand | `references/brand-content.md` | `references/evidence/leads.md`; add `references/evidence/sales.md` for an influence or sales-belief claim |
 | Motivation, focus, fear, learning, decisions | `references/mindset.md` | `references/evidence/mindset.md`; add `references/evidence/meta.md` for a named method |
 | Wealth, ownership, selling, capital allocation | `references/wealth-worldview.md` | `references/evidence/wealth-worldview.md` |

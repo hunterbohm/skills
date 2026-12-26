@@ -211,7 +211,7 @@ def validate_state(state):
         where = f"state.changes[{index}]"
         obj(item, where); required(item, ("revision", "date", "summary"), where)
         integer(item["revision"], f"{where}.revision", 2); string(item["date"], f"{where}.date"); string(item["summary"], f"{where}.summary")
-    if {c["revision"] for c in state["changes"]} != set(range(2, state["revision"] + 1)): fail("state.changes needs exactly one entry per revision after the first")
+    if sorted(c["revision"] for c in state["changes"]) != list(range(2, state["revision"] + 1)): fail("state.changes needs exactly one entry per revision after the first")
     for index, item in enumerate(state["evidence"]):
         where = f"state.evidence[{index}]"
         obj(item, where); required(item, ("category", "status", "source"), where)

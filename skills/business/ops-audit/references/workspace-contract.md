@@ -23,7 +23,7 @@ When the owner stops before there is a plan, write both files, with every field 
 
 ## Step status
 
-`state.steps` is keyed by card ID: `{"status": ..., "note": ..., "date": ...}`. A move or automation runs `proposed → approved → done`; a hold runs `holding → ended`. A missing entry means the first status. `approved` carries the owner's words; `done` carries what was done and how it was checked. Status changes never touch the plan revision.
+`state.steps` is keyed by card ID: `{"status": ..., "note": ..., "date": ...}`. A move or automation runs `proposed → approved → done`; a hold runs `holding → ended`. A missing entry means the first status. `approved` carries the owner's words; `done` carries what was done and how it was checked. Status changes never touch the plan revision. When a change drops a card, delete its entry here and keep its last status in the change's `summary`.
 
 `scripts/workspace.py` is the only writer of step status and the only printer of the plan. `plan` validates both files and prints the plan as chat text, the title and the one decision per step, or every line with `--full`. `step` refuses to move anything on a plan that is not approved at its current revision, moves a step one status forward, refuses a main-lane step until every earlier main-lane step is done, refuses any change without a note, and prints the plan afterwards.
 
