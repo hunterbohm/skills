@@ -85,7 +85,7 @@ def table(rows, host):
     width = max(len(r["harness"]) for r in rows)
     out = [f"Agent session stores on {host}:"]
     for r in rows:
-        out.append(f"  {r['harness']:<{width}}  {r['files']:>6} files  {r['bytes'] / 1e6:8.1f} MB  {r['oldest']} to {r['newest']}  {r['root']}")
+        out.append(f"  {r['harness']:<{width}}  {r['files']:>6} files  {r['bytes'] / 1e6:8.1f} MB  {r['oldest']} to {r['newest']}  {r['format']:<8}  {r['root']}")
     return "\n".join(out) + "\n"
 
 
