@@ -84,7 +84,7 @@ Read one framework guide, and only the needed entries from its evidence route. A
 Search an evidence file instead of reading it whole: it holds up to 25,000 characters, one entry about 400. This prints every entry that has one of the words, in lower case, with its source:
 
 ```bash
-awk 'BEGIN{RS="";ORS="\n\n"} /^### / && tolower($0) ~ /guarantee|risk reversal/' <skill>/references/evidence/offers.md
+awk 'BEGIN{RS="";ORS="\n\n"} /^### / && tolower($(0)) ~ /guarantee|risk reversal/' <skill>/references/evidence/offers.md
 ```
 
 When no entry fits, run it on every file in that folder (`*.md`), with other words for the idea. Without a shell, use file search or partial reads. Framework guides are paraphrased operating guides; evidence files own attribution.
