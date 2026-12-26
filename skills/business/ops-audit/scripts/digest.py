@@ -25,14 +25,14 @@ RED = [
     # Secrets named by what stands beside them. Each scan is bounded, and a labelled value needs quotes or a digit, so "Forgot password: third time" stays readable.
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+(?:(?:\s|\\n)+[A-Za-z0-9+/=]{1,15}(?=(?:\s|\\n)+-----END))?(?:(?:\s|\\n)+-----END [A-Z ]*PRIVATE KEY-----)?"), "<key>"),
     (re.compile(r"\b(\w[\w+.-]{1,20}://)[^\s/@:]{0,100}:[^\s@]{1,200}@"), r"\1<login>@"),
-    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}=\\?[\"']?)[^\s\"'\\]+"), r"\1<secret>"),
-    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}(?:\\?[\"'])?\s{0,9}[:=]\s{0,9})(?:\\\"(?:(?!(?<!\\)\\\")[^\n]){1,200}\\\"|\"(?:[^\"\\\n]|\\.){1,200}\"|'(?:[^'\\\n]|\\.){1,200}'|(?=[^\s\"']{4})(?=[^\s\"']{0,200}?\d)[^\s\"']+)"), r"\1<secret>"),
+    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key|[ _-]key)\w{0,40}=\\?[\"']?)[^\s\"'\\]+"), r"\1<secret>"),
+    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key|[ _-]key)\w{0,40}(?:\\?[\"'])?\s{0,9}[:=]\s{0,9})(?:\\\"(?:(?!(?<!\\)\\\")[^\n]){1,200}\\\"|\"(?:[^\"\\\n]|\\.){1,200}\"|'(?:[^'\\\n]|\\.){1,200}'|(?=[^\s\"']{4})(?=[^\s\"']{0,200}?\d)[^\s\"']+)"), r"\1<secret>"),
     (re.compile(r"(?<![A-Za-z0-9/+])(?=[A-Za-z0-9/+]{0,39}\d)(?=[A-Za-z0-9/+]{0,39}[a-z])(?=[A-Za-z0-9/+]{0,39}[A-Z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])"), "<key>"),
     (re.compile(r"(?<![\d.,])\d[\d.]*,\d{2}\s?€|(?<![\d.,])\d[\d.,]*\s?€(?!\s?\d)"), "<amount>"),
     EMAIL,
     (re.compile(r"(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,5}(?![\w])"), "<phone>"),
     (re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"), "<phone>"),
-    (re.compile(r"[$€£¥₹]\s?\d[\d,.]*"), "<amount>"),
+    (re.compile(r"(?:[$€£¥₹]|\b(?:USD|EUR|GBP|CAD|AUD|CHF|JPY|INR|SEK|NOK|DKK))\s?\d[\d,.]*"), "<amount>"),
     (re.compile(r"\b\d[\d,.]*(\s?(?:USD|EUR|GBP|CAD|AUD|CHF|JPY|INR|SEK|NOK|DKK|kr|dollars|euros|pounds)\b)?"), label("<amount>")),
     (re.compile(r"https?://\S+"), "<url>"),
     (re.compile(r"\b(?:sk|pk|ghp|xox[abp]|AKIA|AIza)[-_A-Za-z0-9]{12,}\b"), "<key>"),
@@ -67,7 +67,7 @@ def text_of(content):
 
 
 # User rows the harness writes, not the owner. Matched by exact wrapper: an owner may paste markup or start with a tag.
-CLAUDE_HARNESS = re.compile(r"\s*<(task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|system-reminder)>.*</\1>", re.S)
+CLAUDE_HARNESS = re.compile(r"\s*(?:<(task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|system-reminder)>.*</\1>|\[Request interrupted by user(?: for tool use)?\]\s*$)", re.S)
 CODEX_HARNESS = re.compile(r"\s*(?:# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>|<(environment_context|user_instructions|skill|turn_aborted)>.*</\1>)", re.S)
 
 
@@ -135,8 +135,9 @@ PARSERS = {"claude-code": turns_claude, "codex": turns_codex, "pi-agent": turns_
 def read_jsonl(path):
     with open(path, "rb") as f:
         for line in f:
-            try: yield json.loads(line)
+            try: row = json.loads(line)
             except Exception: continue
+            if isinstance(row, dict): yield row
 
 
 def digest_one(path, harness, max_chars):
@@ -179,18 +180,18 @@ def record_pattern(harness):
     return os.path.join("**", "*.jsonl")
 
 
-def codex_subagent(path):
-    """Codex keeps sessions where one agent briefed another beside the owner's; the first row says which is which."""
+def codex_unattended(path):
+    """Codex keeps sessions that an agent or a script started (a subagent, `codex exec`) beside the owner's; the first row says which."""
     with open(path, "rb") as f: first = f.readline()
-    if b'"session_meta"' not in first or b'"subagent"' not in first: return False
+    if b'"session_meta"' not in first: return False
     try: source = json.loads(first)["payload"].get("source")
-    except (ValueError, KeyError, AttributeError): return False
-    return isinstance(source, dict) and "subagent" in source
+    except (ValueError, KeyError, TypeError, AttributeError): return False
+    return source == "exec" or isinstance(source, dict) and "subagent" in source
 
 
 def sample(root, recent, largest, min_bytes, pattern=None):
     matched = glob.glob(os.path.join(glob.escape(root), pattern or os.path.join("**", "*.jsonl")), recursive=True)
-    agents = {f for f in matched if "subagents" in os.path.relpath(f, root).split(os.sep) or codex_subagent(f)}
+    agents = {f for f in matched if "subagents" in os.path.relpath(f, root).split(os.sep) or codex_unattended(f)}
     files = [f for f in matched if f not in agents and os.path.getsize(f) >= min_bytes]
     by_time = sorted(files, key=os.path.getmtime, reverse=True)[:recent]
     by_size = sorted(files, key=os.path.getsize, reverse=True)[:largest]
@@ -204,7 +205,7 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     os.makedirs(out, exist_ok=True)
     picked, eligible, matched, agents = sample(root, recent, largest, min_bytes, record_pattern(harness))
     if not picked:
-        raise SystemExit(f"{harness}: {matched} .jsonl files under {root}, none at least {min_bytes} bytes; nothing digested" if matched else f"{harness}: no .jsonl session records under {root}; this digester reads JSONL only. Record a stated limit.")
+        raise SystemExit(f"{harness}: {matched} .jsonl files under {root}: {agents} started by an agent or a script, {matched - agents} under {min_bytes} bytes; nothing digested" if matched else f"{harness}: no .jsonl session records under {root}; this digester reads JSONL only. Record a stated limit.")
     index = {"harness": harness, "root": hide_email(root), "eligible_files": eligible, "sampled": [], "generated": dt.date.today().isoformat()}
     for path in picked:
         text, meta = digest_one(path, harness, max_chars)
@@ -215,7 +216,7 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f: json.dump(index, f, indent=1)
     dates = [m["first"] for m in index["sampled"] if m["first"]] + [m["last"] for m in index["sampled"] if m["last"]]
     print(f"{harness}: {len(picked)} of {eligible} sessions digested into {out}; dates {min(dates) if dates else '?'} to {max(dates) if dates else '?'}")
-    if agents: print(f"{harness}: left out {agents} subagent files; an agent wrote those requests, not the owner.")
+    if agents: print(f"{harness}: left out {agents} sessions that an agent or a script started; their requests are not taken as the owner's words.")
     silent = sum(not m["owner_turns"] for m in index["sampled"])
     if silent: print(f"{harness}: {silent} of {len(picked)} digests hold no owner turn. If that is most of them, this reader does not know the format: record a stated limit.")
 
@@ -236,9 +237,10 @@ def self_test():
                                 ("postgres://app:hunter2pass@localhost:5432/db", "@localhost:5432/db", "hunter2"), ("password: hunter2-Blue please", "please", "hunter2"),
                                 ("DB_PASSWORD=opensesame go", "go", "opensesame"), ('DB_PASSWORD="example123" go', "go", "example"), ("password: abc123", "password:", "abc"), (f"it is {fake_aws}", "it is", "K7MDENG"),
                                 ('{"password": "example123", "port": 1}', '"port"', "example"), ('{\\"client_secret\\": \\"open sesame\\"} ok', "ok", "sesame"), ("api_key: 'open sesame' ok", "ok", "sesame"), ("password:  abc123", "password:", "abc"), (r'{"password":"a\"example123"} ok', "ok", "example"), (r'{\"password\":\"a\\\"example\"} ok', "ok", "example"),
-                                ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99")):
+                                ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99"),
+                                ("I pay EUR 1,200 a month", "a month", "200"), ("CHF500 due", "due", "500"), ("STRIPE_KEY=abc123 go", "go", "abc"), ("license key: AB12-CD34 ok", "ok", "CD34")):
             red = redact(raw); assert kept in red and gone not in red, (raw, red)
-        for prose in ("Forgot password: third time this week", "Secret: we never call them after 5", "fix clients/acme/website/components/checkout", "the token: whoever holds it can post",
+        for prose in ("Forgot password: third time this week", "Secret: we never call them after 5", "fix clients/acme/website/components/checkout", "the token: whoever holds it can post", "the primary key: whichever column is unique",
                       f"I see '{pem}' in the log. Why?", "ran it 3 times in 2025"): assert redact(prose) == prose, redact(prose)
         assert redact("I sent 3 £500 invoices") == "I sent 3 <amount> invoices" and redact("we sold 40 €9 tickets") == "we sold 40 <amount> tickets"
         mail = os.path.join(tmp, "Drive-owner@example.com", "s"); os.makedirs(mail)
@@ -259,11 +261,11 @@ def self_test():
         def agent(text): return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
         rows = [user("INJECTED skill body", isMeta=True), user("INJECTED summary of the chat so far", isCompactSummary=True), user("INJECTED brief", isSidechain=True),
                 user("WORDS-ONE"), agent("ANSWER-ONE"), user("<task-notification>INJECTED</task-notification>"), agent("ANSWER-AFTER-NOTICE"),
-                user("<command-name>/audit</command-name>\n<command-args>WORDS-TWO</command-args>"), user("<local-command-stdout>INJECTED</local-command-stdout>"),
+                user("[Request interrupted by user for tool use]"), user("<command-name>/audit</command-name>\n<command-args>WORDS-TWO</command-args>"), user("<local-command-stdout>INJECTED</local-command-stdout>"),
                 user("<bash-input>WORDS-THREE</bash-input>"), user("<bash-stdout>INJECTED</bash-stdout>"), user("<div> WORDS-FOUR is broken again"),
                 {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "WORDS-FIVE"}}, user("WORDS-FIVE"), user("<task-notification> WORDS-SIX is a tag I typed"),
                 agent("REPLY-A"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-B"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-C")]
-        with open(os.path.join(who, "a.jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in rows)
+        with open(os.path.join(who, "a.jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in [None, ["a row that is not an object"], *rows])
         with open(os.path.join(who, "x", "subagents", "agent-1.jsonl"), "w") as f: f.write(json.dumps(user("INJECTED task for a subagent")) + "\n")
         run(os.path.join(tmp, "who"), "claude-code", os.path.join(tmp, "who-out"), 20, 10, 6000, 0)
         found = glob.glob(os.path.join(tmp, "who-out", "*.md")); d = open(found[0], encoding="utf-8").read()
@@ -278,9 +280,14 @@ def self_test():
         injected = ["# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>", "<environment_context>x</environment_context>", "<skill>\nx\n</skill>"]
         assert [t[1] for t in turns_codex(map(codex_row, injected + kept)) if t[0] == "user"] == kept
         cx = os.path.join(tmp, "cx"); os.makedirs(cx)
-        for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}})):
+        for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}}), ("script", "exec")):
             with open(os.path.join(cx, name + ".jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in ({"type": "session_meta", "payload": {"source": source}}, codex_row(f"asked by {name}")))
-        assert [os.path.basename(f) for f in sample(cx, 20, 10, 0)[0]] == ["owner.jsonl"], "a Codex subagent session is not the owner's"
+        assert [os.path.basename(f) for f in sample(cx, 20, 10, 0)[0]] == ["owner.jsonl"], "a Codex session that an agent or a script started is not the owner's"
+        with open(os.path.join(cx, "owner.jsonl"), "w") as f: f.write('["session_meta"]\n')
+        assert sample(cx, 20, 10, 0)[3] == 2, "a first row of another shape is not a crash"
+        os.remove(os.path.join(cx, "owner.jsonl"))
+        try: run(cx, "codex", os.path.join(tmp, "cx-out"), 20, 10, 6000, 0); raise AssertionError("no owner session must fail loudly")
+        except SystemExit as e: assert "2 started by an agent or a script, 0 under" in str(e), e
         # Harnesses that wrap each turn in a "message" row are read by the role inside it.
         assert [t[:3] for t in turns_generic([{"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}, {"type": "message", "message": {"role": "toolResult", "content": "x"}}])] == [("user", "hi", [])]
         long_root = os.path.join(tmp, "long"); deep = os.path.join(long_root, "-Users-owner-Library-CloudStorage-GoogleDrive-owner-example-com-My-Drive-clients-acme-corporation-operations-platform-billing"); os.makedirs(deep)
