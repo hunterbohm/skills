@@ -197,6 +197,7 @@ def main():
         approved = copy.deepcopy(FIXTURE); approved['owner_approval'] = APPROVAL
         astate = copy.deepcopy(STATE); astate['owner_approval'] = APPROVAL
         w = workspace(d, approved, astate, 'steps')
+        assert 'approved by Owner on 2026-08-31' in ws('plan', w).stdout, 'the head line names the approval'
         refused('pass --note', w, 'meeting-actions', 'approved')
         refused('card is not a step', w, 'ghost', 'approved', '--note', 'x')
         refused('earlier main-lane steps', w, 'lead-follow-up', 'approved', '--note', 'too early')
@@ -226,14 +227,14 @@ def main():
         home = d / 'home'; (home / '.claude/projects/-p').mkdir(parents=True); (home / '.codex/sessions/2026/09/01').mkdir(parents=True); (home / '.mystery/sessions').mkdir(parents=True); (home / '.mutagen/sessions').mkdir(parents=True)
         shutil.copy(ROOT / 'fixtures/sessions/claude-projects/-Users-owner-proj/11111111-aaaa-bbbb-cccc-000000000001.jsonl', home / '.claude/projects/-p/a.jsonl')
         shutil.copy(ROOT / 'fixtures/sessions/codex-sessions/2026/09/01/rollout-2026-09-01T10-00-00-0000.jsonl', home / '.codex/sessions/2026/09/01/r.jsonl')
-        for i in range(3): (home / f'.mystery/sessions/s{i}.jsonl').write_text('{"role":"user","content":"hi"}\n'); (home / f'.mutagen/sessions/m{i}.json').write_text('{}')
+        for i in range(3): (home / f'.mystery/sessions/s{i}.jsonl').write_text('{"role":"user","content":"OWNER-WORDS"}\n'); (home / f'.mutagen/sessions/m{i}.json').write_text('{}')
         inv = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(home), '--json'], text=True, capture_output=True)
         assert inv.returncode == 0, inv.stderr
         rows = {r['harness']: r for r in json.loads(inv.stdout)}
         assert rows['claude-code']['files'] == 1 and rows['codex']['files'] == 1 and rows['unknown']['root'].endswith('.mystery/sessions'), rows
-        assert not any('mutagen' in r['root'] for r in rows.values()), 'sync tooling is not an agent'
+        assert '.mutagen' not in inv.stdout, 'sync tooling is not an agent'
         assert all(k in rows['codex'] for k in ('bytes', 'oldest', 'newest')), rows['codex']
-        assert 'hi' not in inv.stdout, 'inventory reads no content'
+        assert 'OWNER-WORDS' not in inv.stdout, 'inventory reads no content'
         # A store rooted at the home directory (aider) must not silence unknown-harness discovery; brackets in home are fine.
         (home / '.aider.chat.history.md').write_text('#### hi\n')
         inv2 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(home), '--json'], text=True, capture_output=True).stdout)
