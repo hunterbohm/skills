@@ -49,7 +49,7 @@ When a ledger opens:
 
 ## Write rule — before the final reply
 
-Once the recommendation is ready, save it before sending the final reply. One call records the run. Use `--model key=value` for useful business facts supported by the owner or identified documents, including newly learned offer or delivery context. Preserve other saved facts; resolve material conflicts before replacing them. Do not store whole documents or unconfirmed assumptions as business facts. Send the text through a quoted heredoc, one `name: value` line per field. Inside double quotes the shell turns `$4,500` into `,500`:
+Once the recommendation is ready, save it before sending the final reply. One call records the run. Add a `model: key=value` line for each useful business fact supported by the owner or identified documents, including newly learned offer or delivery context. Preserve other saved facts; resolve material conflicts before replacing them. Do not store whole documents or unconfirmed assumptions as business facts. Send the text through a quoted heredoc, one `name: value` line per field. Inside double quotes the shell turns `$4,500` into `,500`:
 
 ```bash
 python3 <skill>/scripts/ledger.py append <slug> --branch advise --stdin <<'EOF'
@@ -65,7 +65,7 @@ EOF
 
 `append` prints what it saved. Compare every price and number in it with what you meant.
 
-`append` requires an explicit choice while a prior prescription is still `open`: resolve it only when the owner supplies an outcome. Pass `--allow-unresolved` when outstanding advice is unrelated to the current question, or when a relevant result is unavailable. This preserves the old prescription unchanged while recording the new run. Never mark advice done, tried, or dropped merely to unblock a new answer. When a relevant result is unavailable, state the uncertainty and give conditional advice or ask for the necessary fact. Add `--correction "rule"` when the owner corrects a prior diagnosis or a framework misfire.
+`append` requires an explicit choice while a prior prescription is still `open`: resolve it only when the owner supplies an outcome. Pass `--allow-unresolved` when outstanding advice is unrelated to the current question, or when a relevant result is unavailable. This preserves the old prescription unchanged while recording the new run. Never mark advice done, tried, or dropped merely to unblock a new answer. When a relevant result is unavailable, state the uncertainty and give conditional advice or ask for the necessary fact. Add a `correction: rule` line when the owner corrects a prior diagnosis or a framework misfire.
 
 Keep `--result` observational: what happened, in numbers where possible, not a grade.
 
