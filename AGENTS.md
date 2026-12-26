@@ -30,3 +30,7 @@ version at once.
 ## Checks
 
 `npm run validate` runs every check. `publish.sh` runs it before each push.
+
+`scripts/evals/replay.py` replays real agent failures in Claude Code sessions. It
+uses your login and tokens, so nothing runs it for you: run a case on the old and
+the new text when you change what a skill tells the agent.
