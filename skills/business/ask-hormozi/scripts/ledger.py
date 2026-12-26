@@ -31,9 +31,8 @@ CONSTRAINTS = ("leads", "sales", "delivery", "profit", "offer", "focus")
 STATUSES = ("open", "tried", "done", "dropped")
 FIT = ("direct", "translate", "override")
 
-# What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo". A count such as
-# "0/10 replies" is fine, but "0/2 weeks" and a fact "price=0/2" may be what is left of "$50/2".
-SHELL_ATE_PRICE = re.compile(r"=\s*0{1,3}/|(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{2,3}/|0/(?!\d)|0/\d+[\s-]*(?:hour|day|week|month|year))")
+# What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo".
+SHELL_ATE_PRICE = re.compile(r"(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{1,3}/)")
 FIELDS = {"branch", "summary", "constraint", "evidence", "action", "framework", "fit", "model", "correction", "index", "status", "result"}
 HISTORY = ("constraint_history", "prescriptions", "runs")
 RECENT = 3
