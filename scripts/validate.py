@@ -145,6 +145,10 @@ def validate_skill(skill: pathlib.Path, check: Validation) -> None:
         f"{skill.name}: frontmatter must contain only name and description (ops-audit also requires disable-model-invocation)",
     )
     check.require(values.get("name") == skill.name, f"{skill.name}: frontmatter name mismatch")
+    check.require(
+        not re.search(r"\$(\d|ARGUMENTS)", skill_md.read_text(encoding="utf-8")),
+        f"{skill_md}: Claude Code replaces $0, $4 (also in $4,500) and $ARGUMENTS here with words of the request; in awk write $(0)",
+    )
     check.require(bool(values.get("description")), f"{skill.name}: empty description")
     if skill.name == "ops-audit":
         check.require(values.get("disable-model-invocation") == "true", "ops-audit: must set disable-model-invocation: true")
