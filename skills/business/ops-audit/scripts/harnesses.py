@@ -68,11 +68,12 @@ def inventory(home):
             depth = cur[len(dot):].count(os.sep)
             if any(s in cur for s in SKIP): dirs[:] = []; continue
             if os.path.basename(cur).lower() in GENERIC_DIRS and os.path.realpath(cur) not in claimed and not any(os.path.realpath(cur).startswith(c + os.sep) for c in claimed):
-                # Some agents file sessions by day (sessions/2026/09/01). Only date folders are opened: an editor's file history is nested too.
-                dated = [f for d in dirs if re.fullmatch(r"20\d\d(-\d\d){0,2}", d) for f in glob.glob(os.path.join(glob.escape(os.path.join(cur, d)), "**/*"), recursive=True)]
+                # Some agents file sessions by day (sessions/2026/09/01/...). A path without year and month does not count: an editor's file history is nested too.
+                nested = glob.glob(os.path.join(glob.escape(cur), "20[0-9][0-9]*/**/*"), recursive=True)
+                dated = [f for f in nested if re.match(r"20\d\d[/-]\d\d([/-]|$)", os.path.dirname(os.path.relpath(f, cur))) and os.path.isfile(f)]
                 records = [f for f in files + dated if f.endswith(GENERIC_EXT) and f[0] != "."]
-                if len(records) >= 3:
-                    stat = scan_root(cur, "**/*")
+                stat = scan_root(cur, "**/*") if len(records) >= 3 else None
+                if stat:
                     found.append({"harness": "unknown", "root": cur, "format": "mixed", **stat}); claimed.add(os.path.realpath(cur)); dirs[:] = []
             # Depth 3 is the last level reported, so open a depth-3 folder only when its name can match. Package caches keep most of their folders there.
             if depth == 2: dirs[:] = [d for d in dirs if d.lower() in GENERIC_DIRS]

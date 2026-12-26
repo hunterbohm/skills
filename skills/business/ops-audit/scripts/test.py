@@ -228,11 +228,12 @@ def main():
         assert [Path(r['root']).relative_to(deep).as_posix() for r in inv4] == ['.tool/a/b/Sessions'], inv4
         # An unknown agent that files sessions by day is found; an editor's file history and macOS's ._ files are not sessions.
         odd = d / 'odd'
-        for rel in ('.dayagent/sessions/2026/09/01', '.editor/history/h1', '.mac/sessions'):
+        for rel in ('.dayagent/sessions/2026/09/01', '.dashes/sessions/2026-09-01', '.editor/history/h1', '.keeper/history/2026/backups', '.mac/sessions'):
             (odd / rel).mkdir(parents=True)
             for i in range(3): (odd / rel / f"{'._' if 'mac' in rel else ''}{i}.json").write_text('{}')
+        for i in range(3): (odd / f'.folders/sessions/2026/09/{i}.json').mkdir(parents=True); (odd / '.links/sessions').mkdir(parents=True, exist_ok=True); (odd / f'.links/sessions/{i}.json').symlink_to(odd / 'gone')
         inv5 = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(odd), '--json'], text=True, capture_output=True)
-        assert inv5.returncode == 0 and [(Path(r['root']).relative_to(odd).as_posix(), r['files']) for r in json.loads(inv5.stdout)] == [('.dayagent/sessions', 3)], inv5
+        assert inv5.returncode == 0 and [(Path(r['root']).relative_to(odd).as_posix(), r['files']) for r in json.loads(inv5.stdout)] == [('.dashes/sessions', 3), ('.dayagent/sessions', 3)], inv5
         # A remote login banner before the JSON must not break the remote inventory.
         fake = d / 'bin'; fake.mkdir(); (fake / 'ssh').write_text('#!/bin/sh\necho "[2026-09-02 09:00] Welcome to acme-build-01"\ncat >/dev/null\necho \'[{"harness":"codex","root":"/r","format":"jsonl","files":1,"bytes":10,"oldest":"2026-01-01","newest":"2026-01-02"}]\'\n'); (fake / 'ssh').chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
@@ -263,6 +264,8 @@ def main():
         for name, body in (('gcloud', ''), ('op', 'echo owner@example.com'), ('gh', 'echo "Logged in" >&2'), ('bw', '[ "$1 $2" != "login --check" ]'), ('stripe', 'touch "$0.ran"'), ('himalaya', 'touch "$0.ran"')): stub(sbin, name, body)
         states = {n: r['status'] for n, r in by_name(connections(chome, sbin)).items()}
         assert states == {'gcloud': 'present, not signed in', 'op': 'signed in', 'gh': 'signed in', 'bw': 'present, not signed in', 'stripe': 'present, state unknown', 'himalaya': 'present, state unknown'}, states
+        stub(sbin, 'gcloud', 'echo owner@example.com'); stub(sbin, 'op', '')
+        assert [r['status'] for n, r in sorted(by_name(connections(chome, sbin)).items()) if n in ('gcloud', 'op')] == ['signed in', 'present, not signed in']
         assert not list(sbin.glob('*.ran')), 'a CLI whose state cannot be told is not started'
         for bad in ('http://127.0.0.1:port', 'http://[::1'): assert 'executor' not in by_name(connections(chome, sbin, EXECUTOR_URL=bad)), 'an address that cannot be read is no service, not a crash'
 
