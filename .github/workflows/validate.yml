@@ -26,10 +26,7 @@ jobs:
         with:
           node-version: 22
       - name: Validate release payload
-        run: |
-          python3 scripts/validate.py
-          python3 scripts/validate/ask-hormozi.py
-          python3 scripts/generate-catalog.py --check
+        run: npm run validate
       - name: Verify pinned Agent Skills discovery
         run: npx -y skills@1.5.15 add . --list
       - name: Verify current Agent Skills discovery
