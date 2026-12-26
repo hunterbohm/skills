@@ -226,6 +226,14 @@ def main():
             for i in range(3): (deep / rel / f'{i}.jsonl').write_text('{}')
         inv4 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(deep), '--json'], text=True, capture_output=True).stdout)
         assert [Path(r['root']).relative_to(deep).as_posix() for r in inv4] == ['.tool/a/b/Sessions'], inv4
+        # An unknown agent that files sessions by day is found; an editor's file history and macOS's ._ files are not sessions.
+        odd = d / 'odd'
+        for rel in ('.dayagent/sessions/2026/09/01', '.dashes/sessions/2026-09-01', '.editor/history/h1', '.keeper/history/2026/backups', '.mac/sessions'):
+            (odd / rel).mkdir(parents=True)
+            for i in range(3): (odd / rel / f"{'._' if 'mac' in rel else ''}{i}.json").write_text('{}')
+        for i in range(3): (odd / f'.folders/sessions/2026/09/{i}.json').mkdir(parents=True); (odd / '.links/sessions').mkdir(parents=True, exist_ok=True); (odd / f'.links/sessions/{i}.json').symlink_to(odd / 'gone')
+        inv5 = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(odd), '--json'], text=True, capture_output=True)
+        assert inv5.returncode == 0 and [(Path(r['root']).relative_to(odd).as_posix(), r['files']) for r in json.loads(inv5.stdout)] == [('.dashes/sessions', 3), ('.dayagent/sessions', 3)], inv5
         # A remote login banner before the JSON must not break the remote inventory.
         fake = d / 'bin'; fake.mkdir(); (fake / 'ssh').write_text('#!/bin/sh\necho "[2026-09-02 09:00] Welcome to acme-build-01"\ncat >/dev/null\necho \'[{"harness":"codex","root":"/r","format":"jsonl","files":1,"bytes":10,"oldest":"2026-01-01","newest":"2026-01-02"}]\'\n'); (fake / 'ssh').chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
@@ -249,6 +257,29 @@ def main():
         assert not any(r['kind'] == 'service' for r in rows), 'no Executor or Agent Vault planted, none listed'
         stub(cbin, 'composio', 'exit 1')
         assert by_name(connections(chome, cbin))['composio']['status'] == 'present, not signed in', 'a legacy Composio install that lost its sign-in still shows'
+
+        # A state is only as good as the question. gcloud and op exit 0 with no account at all, gh may answer on stderr, Bitwarden's
+        # `status` exits 0 either way, and no known stripe or himalaya command tells signed in from signed out.
+        sbin = quiet_bin(d / 'sbin')
+        for name, body in (('gcloud', ''), ('op', 'echo owner@example.com'), ('gh', 'echo "Logged in" >&2'), ('bw', '[ "$1 $2" != "login --check" ]'), ('stripe', 'touch "$0.ran"'), ('himalaya', 'touch "$0.ran"')): stub(sbin, name, body)
+        states = {n: r['status'] for n, r in by_name(connections(chome, sbin)).items()}
+        assert states == {'gcloud': 'present, not signed in', 'op': 'signed in', 'gh': 'signed in', 'bw': 'present, not signed in', 'stripe': 'present, state unknown', 'himalaya': 'present, state unknown'}, states
+        stub(sbin, 'gcloud', 'echo owner@example.com'); stub(sbin, 'op', '')
+        assert [r['status'] for n, r in sorted(by_name(connections(chome, sbin)).items()) if n in ('gcloud', 'op')] == ['signed in', 'present, not signed in']
+        assert not list(sbin.glob('*.ran')), 'a CLI whose state cannot be told is not started'
+        for bad in ('http://127.0.0.1:port', 'http://[::1'): assert 'executor' not in by_name(connections(chome, sbin, EXECUTOR_URL=bad)), 'an address that cannot be read is no service, not a crash'
+
+        # MCP servers: Claude Code also keeps them per project, and a server's own settings are not servers.
+        mhome = d / 'mhome'; (mhome / '.hermes').mkdir(parents=True); mbin = quiet_bin(d / 'mbin')
+        mail = {'mcpServers': {'mail': {'command': 'x'}, 'crm': {'command': 'x'}}}
+        (mhome / '.claude.json').write_text(json.dumps({'mcpServers': {'mail': {'command': 'x'}}, 'projects': {'/a': mail, '/b': mail, '/c': {'mcpServers': {'shop': {}}}, '/d': {}}}))
+        (mhome / '.hermes/config.yaml').write_text('model: x\nmcp_servers:  # tools\n  notion:\n    env:\n      TOKEN: sekrit\n\n  # paused\n  "linear": {command: x}\nother:\n  thing:\n')
+        found = [(r['harness'], r['name'], r['status']) for r in json.loads(connections(mhome, mbin).stdout)]
+        assert found == [('claude-code', 'mail', 'configured'), ('claude-code', 'crm', 'configured in 2 projects'), ('claude-code', 'shop', 'configured in 1 project'),
+                         ('hermes', 'linear', 'configured'), ('hermes', 'notion', 'configured')], found
+        toml = d / 'old.toml'; toml.write_text('[mcp_servers.notion]\ncommand = "x"\n[mcp_servers.notion.env]\nTOKEN = "sekrit"\n[mcp_servers."my crm"]\ncommand = "x"\n')
+        old = subprocess.run([sys.executable, '-c', 'import sys; sys.modules["tomllib"] = None; import connections; print(connections.mcp_names(sys.argv[1], "toml:mcp_servers"))', str(toml)], cwd=ROOT / 'scripts', text=True, capture_output=True)
+        assert old.stdout == "['my crm', 'notion']\n", ('Python before 3.11 has no TOML reader', old)
 
         # Status checks run side by side: each of these two CLIs answers only once the other has started.
         pbin = quiet_bin(d / 'pbin')
