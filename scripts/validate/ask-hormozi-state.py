@@ -69,23 +69,25 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     run('init', 'prices')
     prices = data / 'prices/advisory.json'
     before = prices.read_bytes()
-    for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start']:
+    for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start', '00/2 weeks to start']:
         refused = run('append', 'prices', '--branch', 'advise', '--summary', damaged, ok=False)
         assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
         run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', damaged, ok=False)
     assert prices.read_bytes() == before
-    text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nmodel: price=$4,500/month\n"
+    text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nModel: price = $4,500/month\n"
     saved = run('append', 'prices', '--branch', 'advise', '--stdin', stdin=text)
-    assert "They can't sell at $4,500/month" in saved.stdout and 'price=$4,500/month' in saved.stdout, saved.stdout
+    assert "They can't sell at $4,500/month" in saved.stdout and 'price = $4,500/month' in saved.stdout, saved.stdout
     ledger = json.loads(prices.read_text())
     assert ledger['model']['price'] == '$4,500/month' and ledger['prescriptions'][0]['action'] == 'Start at $2,500, note: then $4,500'
-    for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
+    for fine in ['0/10 replied, 0/2 booked', 'takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
         run('append', 'prices', '--branch', 'advise', '--summary', fine, '--allow-unresolved')
     run('append', 'prices', '--branch', 'advise', '--summary', ',500 meant $4,500', '--as-written', '--allow-unresolved')
     # Text that would be dropped, or land on another record, is refused.
     before = prices.read_bytes()
     run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--evidence', 'y', '--allow-unresolved', ok=False)
     run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--framework', 'y', '--allow-unresolved', ok=False)
+    twice = run('append', 'prices', '--branch', 'advise', '--allow-unresolved', '--stdin', stdin='summary: x\ncorrection: no schools\ncorrection: no clinics\n', ok=False)
+    assert "two 'correction:' lines" in twice.stderr, twice.stderr
     run('resolve', 'prices', '--index', '-1', '--status', 'done', '--result', 'x', ok=False)
     assert prices.read_bytes() == before
     # A long history: corrections and open advice come first, old records are counted, --all prints everything.

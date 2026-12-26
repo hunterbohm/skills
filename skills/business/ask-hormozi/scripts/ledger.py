@@ -32,7 +32,7 @@ STATUSES = ("open", "tried", "done", "dropped")
 FIT = ("direct", "translate", "override")
 
 # What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo".
-SHELL_ATE_PRICE = re.compile(r"(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{1,3}/)")
+SHELL_ATE_PRICE = re.compile(r"(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{2,3}/|0/(?!\d))")
 FIELDS = {"branch", "summary", "constraint", "evidence", "action", "framework", "fit", "model", "correction", "index", "status", "result"}
 HISTORY = ("constraint_history", "prescriptions", "runs")
 RECENT = 3
@@ -119,15 +119,18 @@ def resolve_root(require_exists: bool = True) -> pathlib.Path:
 def fields_from_stdin(argv: list[str]) -> list[str]:
     """Replace --stdin with one option per "name: value" line, so no shell ever reads the text.
 
-    A line that starts with no field name continues the line above it.
+    A line that starts with no field name continues the line above it. Only `model` may come twice: the parser would keep the last of two.
     """
     if "--stdin" not in argv:
         return argv
     options: list[str] = []
     for line in sys.stdin.read().splitlines():
-        field = re.match(r"([a-z]+): *(.*)", line)
-        if field and field[1] in FIELDS:
-            options.append(f"--{field[1]}={field[2]}")
+        field = re.match(r"([A-Za-z]+): *(.*)", line)
+        name = field and field[1].lower()
+        if name in FIELDS:
+            if name != "model" and any(option.startswith(f"--{name}=") for option in options):
+                die(f"two '{name}:' lines, nothing was saved. Put both in one line")
+            options.append(f"--{name}={field[2]}")
         elif line.strip():
             if not options:
                 die('--stdin expects "name: value" lines, such as "summary: one line"')
@@ -270,7 +273,7 @@ def cmd_append(args) -> None:
             "Resolve only when the owner supplies an outcome, or pass --allow-unresolved "
             "when prior advice is unrelated or its result is unavailable.")
     for pair in args.model or []:
-        key, _, value = pair.partition("=")
+        key, _, value = (part.strip() for part in pair.partition("="))
         if not _:
             die(f"--model expects key=value, got '{pair}'")
         data["model"][key] = value
