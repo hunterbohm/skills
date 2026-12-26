@@ -76,12 +76,20 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     assert prices.read_bytes() == before
     text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nModel: price = $4,500/month\n"
     saved = run('append', 'prices', '--branch', 'advise', '--stdin', stdin=text)
-    assert "They can't sell at $4,500/month" in saved.stdout and 'price = $4,500/month' in saved.stdout, saved.stdout
+    assert 'saved, read back and valid' in saved.stdout and "They can't sell at $4,500/month" in saved.stdout and 'price = $4,500/month' in saved.stdout, saved.stdout
     ledger = json.loads(prices.read_text())
     assert ledger['model']['price'] == '$4,500/month' and ledger['prescriptions'][0]['action'] == 'Start at $2,500, note: then $4,500'
     for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
         run('append', 'prices', '--branch', 'advise', '--summary', fine, '--allow-unresolved')
     run('append', 'prices', '--branch', 'advise', '--summary', ',500 meant $4,500', '--as-written', '--allow-unresolved')
+    # "Saved" is printed only after the file was read back: when the write does nothing, the helper says so.
+    lost = f"""import runpy, sys
+sys.argv = ['ledger.py', 'append', 'prices', '--branch', 'advise', '--summary', 'x', '--allow-unresolved']
+helper = runpy.run_path({str(package / 'scripts/ledger.py')!r})
+helper['main'].__globals__['write_json'] = lambda path, payload: None
+helper['main']()"""
+    refused = subprocess.run(['python3', '-c', lost], env=env, capture_output=True, text=True)
+    assert refused.returncode == 2 and 'saved' not in refused.stdout and 'does not hold' in refused.stderr, refused
     # Text that would be dropped, or land on another record, is refused.
     before = prices.read_bytes()
     run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--evidence', 'y', '--allow-unresolved', ok=False)

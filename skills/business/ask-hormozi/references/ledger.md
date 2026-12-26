@@ -63,7 +63,7 @@ model: gp_first_30d=1600
 EOF
 ```
 
-`append` prints what it saved. Compare every price and number in it with what you meant.
+`append` reads the file back, checks it, and prints what it saved. Compare every price and number in it with what you meant.
 
 `append` requires an explicit choice while a prior prescription is still `open`: resolve it only when the owner supplies an outcome. Pass `--allow-unresolved` when outstanding advice is unrelated to the current question, or when a relevant result is unavailable. This preserves the old prescription unchanged while recording the new run. Never mark advice done, tried, or dropped merely to unblock a new answer. When a relevant result is unavailable, state the uncertainty and give conditional advice or ask for the necessary fact. Add a `correction: rule` line when the owner corrects a prior diagnosis or a framework misfire.
 
@@ -71,4 +71,4 @@ Keep `--result` observational: what happened, in numbers where possible, not a g
 
 ## Completion check
 
-A ledgered run is complete when saved business context informs the answer, relevant supplied outcomes are recorded, unrelated or unknown outcomes remain unchanged, the new run is recorded, and `validate <slug>` passes. Then `open <slug>` again and check that the new run and supported facts appear. If saving or readback fails, say that this session was not saved and identify the failure; do not claim that the next session will remember it.
+A ledgered run is complete when saved business context informs the answer, relevant supplied outcomes are recorded, unrelated or unknown outcomes remain unchanged, and `append` printed the new run and supported facts as saved. If it fails, say that this session was not saved and identify the failure; do not claim that the next session will remember it.

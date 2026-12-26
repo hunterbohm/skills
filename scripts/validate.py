@@ -14,7 +14,7 @@ SKILLS_ROOT = REPO_ROOT / "skills"
 ALLOWED_REPO_ROOT = {
     ".git",
     ".github",
-    ".gitignore",
+    ".gitattributes", ".gitignore",
     "LICENSE",
     "AGENTS.md",
     "CONTEXT.md",

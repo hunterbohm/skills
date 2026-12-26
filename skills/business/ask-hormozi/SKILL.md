@@ -68,7 +68,7 @@ Completion criterion: name one current constraint and support it with user evide
 
 ## 4. Load one guide and its receipts
 
-Retrieve one framework guide and only the needed entries from its evidence route. Use file search or partial reads when available. Add a second guide only when the decision genuinely crosses domains; decision-changing unit-economics math always crosses into `references/money-models.md` (step 6). This table owns the guide-to-receipt mapping.
+Read one framework guide, and only the needed entries from its evidence route. Add a second guide only when the decision genuinely crosses domains; decision-changing unit-economics math always crosses into `references/money-models.md` (step 6). This table owns the guide-to-receipt mapping.
 
 | Topic | Guide | Receipt route |
 |---|---|---|
@@ -81,7 +81,13 @@ Retrieve one framework guide and only the needed entries from its evidence route
 | Motivation, focus, fear, learning, decisions | `references/mindset.md` | `references/evidence/mindset.md`; add `references/evidence/meta.md` for a named method |
 | Wealth, ownership, selling, capital allocation | `references/wealth-worldview.md` | `references/evidence/wealth-worldview.md` |
 
-Use `references/evidence/index.md` only when the named item is absent from the expected receipt route. Framework guides are paraphrased operating guides; evidence files own attribution.
+Search an evidence file instead of reading it whole: it holds up to 25,000 characters, one entry about 400. This prints every entry that has one of the words, in lower case, with its source:
+
+```bash
+awk 'BEGIN{RS="";ORS="\n\n"} /^### / && tolower($0) ~ /guarantee|risk reversal/' <skill>/references/evidence/offers.md
+```
+
+When no entry fits, run it on every file in that folder (`*.md`), with other words for the idea. Without a shell, use file search or partial reads. Framework guides are paraphrased operating guides; evidence files own attribution.
 
 Completion criterion: one primary guide and the needed receipt entries are loaded; irrelevant guides remain unloaded.
 
@@ -114,7 +120,7 @@ Unless the user asks for more, keep an **Advise** reply under 200 words, receipt
 
 When you name an offer or write a line that buyers will read, lead with what the buyer has afterwards. The tool, app, or channel that delivers it comes later or not at all.
 
-Before sending the final Advise/Audit reply, record the supported business facts and recommendation with `scripts/ledger.py`, subcommand `append`, then `validate` and `open` the same business to confirm the new run and facts were saved, per `references/ledger.md`. Do not defer tool calls until after the final reply. If a write or readback fails, report that memory was not saved; never claim persistence from intent alone.
+Before sending the final Advise/Audit reply, record the supported business facts and recommendation with `scripts/ledger.py`, subcommand `append`, per `references/ledger.md`. It reads the file back and prints the saved run and facts: that is the confirmation, with no `validate` or second `open`. Do not defer tool calls until after the final reply. If it fails, report that memory was not saved; never claim persistence from intent alone.
 
 ## Guardrails
 

@@ -43,6 +43,8 @@ def validate_evidence(errors: list[str]) -> None:
             fail(errors, f"{path}: contains a raw transcript-host URL")
 
         for chunk in re.split(r"(?m)^### ", text)[1:]:
+            if "\n\n" in chunk.split("\n## ")[0].strip():
+                fail(errors, f"{path}: a blank line inside an entry; the search in SKILL.md would cut off its source: {chunk.splitlines()[0]}")
             is_exact = "· exact linked excerpt ·" in chunk
             is_paraphrase = "· paraphrase only; no exact linked excerpt shipped ·" in chunk
             urls = re.findall(r"https?://[^)\s]+", chunk)
