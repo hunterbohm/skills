@@ -11,17 +11,32 @@ directory carries per-session counts and dates for the count-and-date-range step
 Parsers: claude-code, codex, pi-agent, hermes, and a generic JSONL reader for the rest.
 """
 from __future__ import annotations
-import argparse, datetime as dt, glob, hashlib, json, os, re, sys
+import argparse, datetime as dt, glob, hashlib, json, os, re, sys, time
 
+
+def label(sub): return lambda m: sub if m[1] else m[0]
+
+
+# The labelled patterns match an unbroken run whole and redact it only when group 1 is there. If the group is missing
+# at the run's start it is missing at every later character too; retrying from each one made a long paste (hex,
+# base64url, a number array) take time that grows with the square of its length.
+EMAIL = (re.compile(r"[\w.+-]+(@[\w-]+\.[\w.-]+)?"), label("<email>"))
 RED = [
-    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
+    # Secrets named by what stands beside them. Each scan is bounded, and a labelled value needs a digit, so "Forgot password: third time" stays readable.
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+(?:(?:\s|\\n)+[A-Za-z0-9+/=]{1,15}(?=(?:\s|\\n)+-----END))?(?:(?:\s|\\n)+-----END [A-Z ]*PRIVATE KEY-----)?"), "<key>"),
+    (re.compile(r"\b(\w[\w+.-]{1,20}://)[^\s/@:]{0,100}:[^\s@]{1,200}@"), r"\1<login>@"),
+    (re.compile(r"(?i)\b(\w{0,40}(?:password|passwd|secret|token|api_?key)\w{0,40}=)[^\s\"']+"), r"\1<secret>"),
+    (re.compile(r"(?i)\b((?:password|passwd|pwd|secret|token|api[ _-]?key)\s?[:=]\s?[\"']?)(?=\S{8})(?=\S{0,200}?\d)\S+"), r"\1<secret>"),
+    (re.compile(r"(?i)((?:aws|secret)[^\n]{0,60}?[\s\"'=:])(?-i:(?=[A-Za-z0-9/+]{0,39}\d)(?=[A-Za-z0-9/+]{0,39}[a-z])(?=[A-Za-z0-9/+]{0,39}[A-Z])[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])"), r"\1<key>"),
+    (re.compile(r"(?<![\d.,])\d[\d.]*,\d{2}\s?€|(?<![\d.,])\d[\d.,]*\s?€(?!\s?\d)"), "<amount>"),
+    EMAIL,
     (re.compile(r"(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,5}(?![\w])"), "<phone>"),
     (re.compile(r"(?<!\d)(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)"), "<phone>"),
     (re.compile(r"[$€£¥₹]\s?\d[\d,.]*"), "<amount>"),
-    (re.compile(r"\b\d[\d,.]*\s?(?:USD|EUR|GBP|CAD|AUD|CHF|JPY|INR|SEK|NOK|DKK|kr|dollars|euros|pounds)\b"), "<amount>"),
+    (re.compile(r"\b\d[\d,.]*(\s?(?:USD|EUR|GBP|CAD|AUD|CHF|JPY|INR|SEK|NOK|DKK|kr|dollars|euros|pounds)\b)?"), label("<amount>")),
     (re.compile(r"https?://\S+"), "<url>"),
     (re.compile(r"\b(?:sk|pk|ghp|xox[abp]|AKIA|AIza)[-_A-Za-z0-9]{12,}\b"), "<key>"),
-    (re.compile(r"\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b"), "<token>"),
+    (re.compile(r"\b(?=[A-Za-z0-9_-]{24})(?:((?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}\b)|[A-Za-z0-9_-]+)"), label("<token>")),
     (re.compile(r"(?<![\w.:-])(?!\d{4}-\d{2}-\d{2}\b)\d[\d -]{6,}\d(?![\w.:-])"), "<number>"),
 ]
 
@@ -29,6 +44,9 @@ RED = [
 def redact(text):
     for pattern, sub in RED: text = pattern.sub(sub, text)
     return text
+
+
+def hide_email(path): return EMAIL[0].sub(EMAIL[1], path)  # a cloud drive folder is often named after its account
 
 
 def cap(text, n): text = re.sub(r"\s+", " ", text or "").strip(); return text if len(text) <= n else text[:n] + " …"
@@ -139,7 +157,7 @@ def digest_one(path, harness, max_chars):
         elif finals and role == "harness" and finals[-1][-1]: finals[-1].append("")
     finals = [[t for t in replies if t] for replies in finals]
     finals = [replies if len(replies) <= 6 else replies[:1] + replies[-5:] for replies in finals]
-    head = [f"# {os.path.basename(path)}", f"harness: {harness}", f"file: {path}", f"size: {os.path.getsize(path)} bytes",
+    head = [f"# {os.path.basename(path)}", f"harness: {harness}", f"file: {hide_email(path)}", f"size: {os.path.getsize(path)} bytes",
             f"when: {str(stamps[0])[:16] if stamps else '?'} to {str(stamps[-1])[:16] if stamps else '?'}", f"project: {redact(cwds[0]) if cwds else '?'}",
             f"turns: {len(user_turns)} owner, {sum(1 for r in turns if r[0] == 'assistant')} agent", "tools: " + (", ".join(f"{k}×{v}" for k, v in sorted(tools.items(), key=lambda x: -x[1])[:12]) or "none"), ""]
     body, budget = [], max_chars
@@ -149,7 +167,7 @@ def digest_one(path, harness, max_chars):
         chunk = "\n".join([line] + [f"  AGENT: {cap(redact(t), per_turn // 2 // len(finals[i]))}" for t in finals[i]])
         if budget - len(chunk) < 0: body.append("… (digest capped)"); break
         body.append(chunk); budget -= len(chunk)
-    return "\n".join(head + body) + "\n", {"file": path, "harness": harness, "bytes": os.path.getsize(path), "first": str(stamps[0])[:10] if stamps else None, "last": str(stamps[-1])[:10] if stamps else None, "owner_turns": len(user_turns), "tools": tools, "project": redact(cwds[0]) if cwds else None}
+    return "\n".join(head + body) + "\n", {"file": hide_email(path), "harness": harness, "bytes": os.path.getsize(path), "first": str(stamps[0])[:10] if stamps else None, "last": str(stamps[-1])[:10] if stamps else None, "owner_turns": len(user_turns), "tools": tools, "project": redact(cwds[0]) if cwds else None}
 
 
 def record_pattern(harness):
@@ -188,11 +206,11 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     picked, eligible, matched, agents = sample(root, recent, largest, min_bytes, record_pattern(harness))
     if not picked:
         raise SystemExit(f"{harness}: {matched} .jsonl files under {root}, none at least {min_bytes} bytes; nothing digested" if matched else f"{harness}: no .jsonl session records under {root}; this digester reads JSONL only. Record a stated limit.")
-    index = {"harness": harness, "root": root, "eligible_files": eligible, "sampled": [], "generated": dt.date.today().isoformat()}
+    index = {"harness": harness, "root": hide_email(root), "eligible_files": eligible, "sampled": [], "generated": dt.date.today().isoformat()}
     for path in picked:
         text, meta = digest_one(path, harness, max_chars)
         rel = os.path.relpath(path, root)
-        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", rel)[:104] + "-" + hashlib.sha1(rel.encode()).hexdigest()[:8] + ".md"
+        name = re.sub(r"[^A-Za-z0-9_.-]+", "_", hide_email(rel))[:104] + "-" + hashlib.sha1(rel.encode()).hexdigest()[:8] + ".md"
         with open(os.path.join(out, name), "w", encoding="utf-8") as f: f.write(text)
         meta["digest"] = name; index["sampled"].append(meta)
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f: json.dump(index, f, indent=1)
@@ -204,10 +222,29 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
 
 
 def self_test():
-    here = os.path.dirname(os.path.abspath(__file__)); fx = os.path.join(here, "..", "fixtures", "sessions")
-    import tempfile
+    here = os.path.dirname(os.path.abspath(__file__)); fixtures = os.path.join(here, "..", "fixtures", "sessions")
+    import shutil, tempfile
+    fake_key = "sk-" + "live-" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"  # built here: a whole one in a file trips the secret scanners of whoever installs this
+    fake_aws = "wJalrXUtnFEMI" + "/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
     with tempfile.TemporaryDirectory() as tmp:
         import json as _j
+        fx = os.path.join(tmp, "fx"); shutil.copytree(fixtures, fx)
+        for path in glob.glob(os.path.join(fx, "**", "*.jsonl"), recursive=True):
+            with open(path, encoding="utf-8") as f: text = f.read()
+            with open(path, "w", encoding="utf-8") as f: f.write(text.replace("FAKE-KEY-HERE", fake_key))
+        pem = "-----BEGIN PRIVATE " + "KEY-----"
+        for raw, kept, gone in ((f"aws_secret_access_key = {fake_aws} ok", "ok", "K7MDENG"), (f"my aws secret {fake_aws}", "my aws", "K7MDENG"),
+                                (f"{pem}\nMIIEvQIBADANBgkqh/iG9w0B+AASC\nQIDAQAB==\n-----END PRIVATE KEY----- then", "then", "QIDAQAB"),
+                                ("postgres://app:hunter2pass@localhost:5432/db", "@localhost:5432/db", "hunter2"), ("password: hunter2-Blue please", "please", "hunter2"),
+                                ("DB_PASSWORD=opensesame go", "go", "opensesame"), ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99")):
+            red = redact(raw); assert kept in red and gone not in red, (raw, red)
+        for prose in ("Forgot password: third time this week", "Secret: we never call them after 5", "fix clients/acme/website/components/checkout", "the token: whoever holds it can post",
+                      f"I see '{pem}' in the log. Why?", "ran it 3 times in 2025"): assert redact(prose) == prose, redact(prose)
+        assert redact("I sent 3 £500 invoices") == "I sent 3 <amount> invoices" and redact("we sold 40 €9 tickets") == "we sold 40 <amount> tickets"
+        mail = os.path.join(tmp, "Drive-owner@example.com", "s"); os.makedirs(mail)
+        with open(os.path.join(mail, "a.jsonl"), "w") as f: f.write(_j.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n")
+        run(os.path.dirname(mail), "claude-code", os.path.join(tmp, "mail-out"), 20, 10, 6000, 0)
+        for path in glob.glob(os.path.join(tmp, "mail-out", "*")): assert "owner@" not in open(path, encoding="utf-8").read(), path
         pair = os.path.join(tmp, "pair", "s"); os.makedirs(pair)
         with open(os.path.join(pair, "a.jsonl"), "w") as f:
             for role, text in (("user", "QUESTION-ONE"), ("user", "QUESTION-TWO"), ("assistant", "REPLY-TO-TWO"), ("user", "QUESTION-THREE ring +44 20 7946 0958 about 1,250.00 GBP"), ("assistant", "REPLY-TO-THREE")):
@@ -267,10 +304,11 @@ def self_test():
             out = os.path.join(tmp, harness); run(os.path.join(fx, sub), harness, out, 20, 10, 6000, 0)
             digests = [open(os.path.join(out, f), encoding="utf-8").read() for f in os.listdir(out) if f.endswith(".md")]
             assert digests, harness; d = digests[0]
-            for raw in ("owner@example.com", "555-123-4567", "$1,250.00", "sk-live-ABCDEFGHIJKLMNOPQRSTUVWXYZ1234", "https://console.example.com/x"): assert raw not in d, (harness, raw)
+            for raw in ("owner@example.com", "555-123-4567", "$1,250.00", fake_key, "https://console.example.com/x"): assert raw not in d, (harness, raw)
             for raw, sub in (("routing 021000021 account 123456789012", "<number>"), ("token q8Zx1Lm9Kp3Vt7Rw2Yb6Nc4Hd", "<token>"), ("card 4111 1111 1111 1111", "<number>")):
                 red = redact(raw); assert sub in red and raw.split()[-1] not in red, (raw, red)
             assert redact("when 2026-09-01 22:40 ok") == "when 2026-09-01 22:40 ok", "dates and times survive"
+            assert redact("a@b.co+d@e.co x1,250.00 USD") == "<email><email> x1,<amount>", "a match may start inside a run"
             assert "OWNER" in d and "AGENT" in d, d
             idx = json.load(open(os.path.join(out, "index.json"))); assert idx["sampled"][0]["owner_turns"] >= 2, idx
         claude = open(glob.glob(os.path.join(tmp, "claude-code", "*.md"))[0], encoding="utf-8").read()
@@ -279,6 +317,9 @@ def self_test():
         assert "shell×1" in codex and "did that" in codex and "<url>" in codex, codex
         pi = open(glob.glob(os.path.join(tmp, "pi-agent", "*.md"))[0], encoding="utf-8").read()
         assert "bash×1" in pi and "reverting" in pi, pi
+    started = time.process_time()
+    for run_of in ("0123456789abcdef" * 3000, "0.123," * 8000, "some-long-name-" * 3200, "token:" * 8000, "a://b:" * 8000, "1.250," * 8000): assert redact(run_of + " bob@example.com").endswith("<email>")
+    assert time.process_time() - started < 3, "redaction time must grow with the length of a paste, not its square"
     print("digest self-test passed")
 
 
