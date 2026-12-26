@@ -81,6 +81,10 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     assert prices.stat().st_mode & 0o777 == 0o600, 'a save must not open a private ledger to other users'
     ledger = json.loads(prices.read_text())
     assert ledger['model']['price'] == '$4,500/month' and ledger['prescriptions'][0]['action'] == 'Start at $2,500, note: then $4,500'
+    # Windows hands Python a pipe in its own code page; the text is UTF-8 all the same.
+    said = 'The clinic said “yes” to €4.500'
+    printed = run('append', 'prices', '--branch', 'advise', '--allow-unresolved', '--stdin', stdin=f'summary: {said}\n', overrides={'PYTHONIOENCODING': 'cp1252'}).stdout
+    assert said in printed and json.loads(prices.read_text(encoding='utf-8'))['runs'][-1]['summary'] == said, printed
     for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
         run('append', 'prices', '--branch', 'advise', '--summary', fine, '--allow-unresolved')
     run('append', 'prices', '--branch', 'advise', '--summary', ',500 meant $4,500', '--as-written', '--allow-unresolved')

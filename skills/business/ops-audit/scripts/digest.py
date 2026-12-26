@@ -219,6 +219,8 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f: json.dump(index, f, indent=1)
     dates = [m["first"] for m in index["sampled"] if m["first"]] + [m["last"] for m in index["sampled"] if m["last"]]
     print(f"{harness}: {len(picked)} of {eligible} sessions digested into {out}; dates {min(dates) if dates else '?'} to {max(dates) if dates else '?'}")
+    left = len({f for f in os.listdir(out) if f.endswith(".md")} - {m["digest"] for m in index["sampled"]})
+    if left: print(f"{harness}: {left} digests from an earlier run are still in that folder. Read and count only the ones index.json lists.")
     if agents: print(f"{harness}: left out {agents} sessions that an agent or a script started; their requests are not taken as the owner's words.")
     silent = sum(not m["owner_turns"] for m in index["sampled"])
     if silent: print(f"{harness}: {silent} of {len(picked)} digests hold no owner turn. If that is most of them, this reader does not know the format: record a stated limit.")
@@ -226,7 +228,7 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
 
 def self_test():
     here = os.path.dirname(os.path.abspath(__file__)); fixtures = os.path.join(here, "..", "fixtures", "sessions")
-    import shutil, tempfile
+    import contextlib, io, shutil, tempfile
     fake_key = "sk-" + "live-" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"  # built here: a whole one in a file trips the secret scanners of whoever installs this
     fake_aws = "wJalrXUtnFEMI" + "/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
     with tempfile.TemporaryDirectory() as tmp:
@@ -299,6 +301,9 @@ def self_test():
         run(long_root, "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0)
         assert len(glob.glob(os.path.join(tmp, "long-out", "*.md"))) == 3, "long project names must not collide"
         run(long_root, "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0)  # the same store again is fine
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said): run(long_root, "claude-code", os.path.join(tmp, "long-out"), 1, 0, 6000, 0)
+        assert "2 digests from an earlier run" in said.getvalue(), "digests the new index does not list must be named"
         try: run(os.path.join(tmp, "who"), "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0); raise AssertionError("a second store must not replace the first one's index")
         except SystemExit as e: assert "its own --out folder" in str(e), e
         empty = os.path.join(tmp, "empty"); os.makedirs(empty); open(os.path.join(empty, "x.json"), "w").write("{}")

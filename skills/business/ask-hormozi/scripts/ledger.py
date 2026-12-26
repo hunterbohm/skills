@@ -136,6 +136,7 @@ def fields_from_stdin(argv: list[str]) -> list[str]:
     if "--stdin" not in argv:
         return argv
     options: list[str] = []
+    sys.stdin.reconfigure(encoding="utf-8")  # on Windows a pipe is read in the system's code page: "€" is saved as "â‚¬" and "”" stops the save
     for line in sys.stdin.read().splitlines():
         field = re.match(r"([A-Za-z]+): *(.*)", line)
         name = field and field[1].lower()
@@ -391,6 +392,7 @@ def main() -> None:
     p.add_argument("slug")
     p.set_defaults(func=cmd_validate)
 
+    sys.stdout.reconfigure(encoding="utf-8")
     args = ap.parse_args(fields_from_stdin(sys.argv[1:]))
     args.func(args)
 
