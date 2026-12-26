@@ -188,7 +188,8 @@ def table(rows, host):
 
 def remote(host, as_json):
     script = open(__file__, encoding="utf-8").read()
-    proc = subprocess.run(["ssh", "-o", "ConnectTimeout=15", host, "python3", "-", "inventory", "--json"], input=script, capture_output=True, text=True, timeout=240)
+    # A dropped connection is silent. Ask the other side every 5 seconds and stop after 4 unanswered, not after the whole time limit.
+    proc = subprocess.run(["ssh", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=4", host, "python3", "-", "inventory", "--json"], input=script, capture_output=True, text=True, timeout=240)
     if proc.returncode != 0: raise SystemExit(f"remote inventory failed on {host}: {proc.stderr.strip()[:300]}")
     dec = json.JSONDecoder(); rows = None
     for i, ch in enumerate(proc.stdout):
