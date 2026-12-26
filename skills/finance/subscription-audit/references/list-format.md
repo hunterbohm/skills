@@ -13,7 +13,7 @@ the missing ones. Make a new file only when they have no list.
 | Status | active, cancelled, paused | |
 | Cost per month | 12.00 | A yearly plan divided by 12. |
 | Billing cycle | monthly, yearly | |
-| Next charge | 2026-03-14 | From a receipt or the last charge plus one cycle. |
+| Next charge | 2026-02-14 | From a receipt or the last charge plus one cycle. |
 | Owner | personal, business | Never mix totals across owners. |
 | Paid with | Visa ending 4242 | Last four digits only. |
 | Billed by | merchant, Apple, Google, reseller | Where a cancel must happen. |
@@ -36,13 +36,13 @@ last audit: 2026-02-03
 
 | Name | Status | Per month | Cycle | Next charge | Owner | Paid with | Billed by | Decision | Last checked |
 |---|---|---|---|---|---|---|---|---|---|
-| Acme Notes Pro | active | 12.00 | monthly | 2026-03-14 | personal | Visa 4242 | merchant | keep, 2026-02-03 | 2026-02-03, statement |
+| Acme Notes Pro | active | 12.00 | monthly | 2026-02-14 | personal | Visa 4242 | merchant | keep, 2026-02-03 | 2026-02-03, statement |
 
 ## Cancelled
 
 | Name | Cancelled on | Was per month | Proof | First charge that should not happen |
 |---|---|---|---|---|
-| Streamly | 2026-02-10 | 15.99 | "Your plan ends Feb 10", email of Feb 3 | 2026-03-10 |
+| Streamly | 2026-02-10 | 15.99 | "Your plan ends Feb 10", email of Feb 3 | 2026-02-10 |
 
 ## Audit log
 

@@ -68,7 +68,7 @@ Put each recurring charge and each active list item in one group:
 | Matches | Amount, card and date agree. Roll the renewal date forward. |
 | Not on the list | A recurring charge the list does not have. |
 | List is wrong | Amount, card, owner or renewal date differs from the charges. |
-| Cancelled but charged | Marked cancelled, and a charge came after that date. Show these first. |
+| Cancelled but charged | Marked cancelled, and a charge came on or after that date. Show these first. |
 | Active but not charged | No charge for two cycles. Unknown, not cancelled. |
 | Looks wrong | Repeated charges from a merchant the owner may not know. Report it as possible fraud and touch nothing. |
 
@@ -77,7 +77,7 @@ Watch for these:
 - No email does not mean cancelled. Open the account or the statement.
 - The name on a statement is often not the product's name. Match by amount
   and date, then confirm with a receipt.
-- A marked-cancelled item is a claim. A charge after its date beats it.
+- A marked-cancelled item is a claim. A charge on or after its date beats it.
 
 Fix clear cases in the list and write the source next to the change. For an
 unclear case, write nothing and ask.
