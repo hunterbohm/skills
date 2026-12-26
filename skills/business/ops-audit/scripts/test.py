@@ -5,6 +5,7 @@ Seam under test: `workspace.py plan <workspace> [--full]` prints the plan as cha
 contract violation; `workspace.py step <workspace> <card> <status> --note ...` is the only writer of step status.
 """
 import copy, http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,23 +18,40 @@ def workspace(directory, roadmap, state, name='w'):
     w = directory / name; w.mkdir(exist_ok=True)
     (w / 'roadmap.json').write_text(json.dumps(roadmap)); (w / 'state.json').write_text(json.dumps(state)); return w
 def plan(directory, roadmap, state=STATE, *flags): return ws('plan', workspace(directory, roadmap, state), *flags)
-def rejected(directory, roadmap, why, state=STATE):
-    result = plan(directory, roadmap, state)
-    assert result.returncode != 0 and result.stdout == '', why
+REJECTED = []
+def rejected(roadmap, why, reason, state=STATE): REJECTED.append((copy.deepcopy(roadmap), copy.deepcopy(state), why, reason))
+def check_rejected(directory):
+    """Run every rejected() case side by side, each in its own workspace: refused for the stated reason, not by a crash or another rule."""
+    def check(numbered):
+        number, (roadmap, state, why, reason) = numbered
+        result = ws('plan', workspace(directory, roadmap, state, f'rejected-{number}'))
+        assert result.returncode == 1 and result.stdout == '' and result.stderr.startswith('ERROR: ') and reason in result.stderr, (why, reason, result.stderr)
+    with ThreadPoolExecutor(8) as pool: list(pool.map(check, enumerate(REJECTED)))
+
+
+def changed(document, *path, value):
+    """A copy of `document` with the value at `path` replaced."""
+    result = node = copy.deepcopy(document)
+    for key in path[:-1]: node = node[key]
+    node[path[-1]] = value; return result
+def refused(reason, *step):
+    result = ws('step', *step)
+    assert result.returncode == 1 and result.stdout == '' and result.stderr.startswith('ERROR: ') and reason in result.stderr, (step, reason, result.stderr)
 
 
 def stub(directory, name, body):
     path = directory / name; path.write_text('#!/bin/sh\n' + body + '\n'); path.chmod(0o755); return path
 def quiet_bin(directory):
-    """A PATH directory that shadows the host's service managers, so probes see only what a test plants."""
+    """The whole PATH for a probe, so it sees and starts only what a test plants, never the host's own CLIs."""
     directory.mkdir(exist_ok=True)
     stub(directory, 'systemctl', 'exit 3'); stub(directory, 'launchctl', 'exit 0'); stub(directory, 'docker', 'exit 0')
+    (directory / 'touch').symlink_to(shutil.which('touch'))
     return directory
 def closed_port():
     s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close(); return port
 def connections(home, bindir, json_out=True, **env):
     base = {k: v for k, v in os.environ.items() if k not in ('EXECUTOR_URL', 'EXECUTOR_MCP_URL')}
-    base.update({'PATH': f"{bindir}:/usr/bin:/bin", 'HOME': str(home), 'EXECUTOR_URL': f'http://127.0.0.1:{closed_port()}', **env})
+    base.update({'PATH': str(bindir), 'HOME': str(home), 'EXECUTOR_URL': f'http://127.0.0.1:{closed_port()}', **env})
     out = subprocess.run([sys.executable, str(ROOT / 'scripts/connections.py'), 'inventory', '--home', str(home), *(['--json'] if json_out else [])], text=True, capture_output=True, env=base, timeout=60)
     assert out.returncode == 0, out.stderr
     return out
@@ -49,7 +67,7 @@ def health_server(code, location=None):
             self.end_headers(); self.wfile.write(b'ok')
         def log_message(self, *a): pass
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv.serve_forever, args=(0.01,), daemon=True).start()
     return srv, seen
 
 
@@ -74,80 +92,112 @@ def main():
         assert 'If you add:' in text and 'a browser tool the agent can drive' in text, text
         focused = copy.deepcopy(FIXTURE); focused['focus'] = 'email triage'
         assert 'focused on email triage' in plan(d, focused).stdout
-        bad = copy.deepcopy(FIXTURE); bad['extensions'] = [{'add': 'x'}]; rejected(d, bad, 'an extension names what it unlocks')
-        bad = copy.deepcopy(FIXTURE); bad['focus'] = 7; rejected(d, bad, 'focus is a string or null')
+        bad = copy.deepcopy(FIXTURE); bad['extensions'] = [{'add': 'x'}]; rejected(bad, 'an extension names what it unlocks', 'extensions[0] missing unlocks')
+        bad = copy.deepcopy(FIXTURE); bad['focus'] = 7; rejected(bad, 'focus is a string or null', 'focus must be')
 
         # Plan invariants are rejected before anything prints.
-        bad = copy.deepcopy(FIXTURE); bad.pop('plan'); rejected(d, bad, 'missing plan')
-        bad = copy.deepcopy(FIXTURE); bad['plan'] = None; rejected(d, bad, 'complete roadmap needs a plan')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'].pop(); rejected(d, bad, 'every card must be in a step')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'].append(copy.deepcopy(bad['plan']['steps'][0])); rejected(d, bad, 'a card may appear once')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['card'] = 'ghost'; rejected(d, bad, 'a step must name a card')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0], bad['plan']['steps'][1] = bad['plan']['steps'][1], bad['plan']['steps'][0]; rejected(d, bad, 'first main step must be first_move')
-        bad = copy.deepcopy(FIXTURE); bad['first_automation'] = None; bad['first_automation_reason'] = 'none'; rejected(d, bad, 'an automation step needs first_automation')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['lane'] = 'side'; rejected(d, bad, 'lane is main or parallel')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['do'] = []; rejected(d, bad, 'a step needs one to three do lines')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['do'] = ['a', 'b', 'c', 'd']; rejected(d, bad, 'a step needs one to three do lines')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['title'] = ''; rejected(d, bad, 'a step needs a title')
-        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['lane'] = 'parallel'; rejected(d, bad, 'first_move must sit in the main lane')
+        bad = copy.deepcopy(FIXTURE); bad.pop('plan'); rejected(bad, 'missing plan', 'roadmap missing plan')
+        bad = copy.deepcopy(FIXTURE); bad['plan'] = None; rejected(bad, 'complete roadmap needs a plan', 'complete roadmap needs a plan')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'].pop(); rejected(bad, 'every card must be in a step', 'every card must appear')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'].append(copy.deepcopy(bad['plan']['steps'][0])); rejected(bad, 'a card may appear once', 'appears more than once')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['card'] = 'ghost'; rejected(bad, 'a step must name a card', 'does not name a card')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0], bad['plan']['steps'][1] = bad['plan']['steps'][1], bad['plan']['steps'][0]; rejected(bad, 'first main step must be first_move', 'must be first_move')
+        bad = copy.deepcopy(FIXTURE); bad['first_automation'] = None; bad['first_automation_reason'] = 'none'; rejected(bad, 'an automation step needs first_automation', 'first_automation must be the first automation step')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['lane'] = 'side'; rejected(bad, 'lane is main or parallel', 'lane must be main or parallel')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['do'] = []; rejected(bad, 'a step needs one to three do lines', 'do needs one to three lines')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['do'] = ['a', 'b', 'c', 'd']; rejected(bad, 'a step needs one to three do lines', 'do needs one to three lines')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['title'] = ''; rejected(bad, 'a step needs a title', 'title must be')
+        bad = copy.deepcopy(FIXTURE); bad['plan']['steps'][0]['lane'] = 'parallel'; rejected(bad, 'first_move must sit in the main lane', 'must be first_move')
         bad = copy.deepcopy(FIXTURE)
         for step in bad['plan']['steps']: step['lane'] = 'parallel'
-        rejected(d, bad, 'a plan needs a main lane')
+        rejected(bad, 'a plan needs a main lane', 'at least one main-lane step')
         manual = copy.deepcopy(FIXTURE); manual['cards'][1]['verdict'] = 'leverage move'; manual['cards'][1]['intervention'] = 'leverage move'
         manual['first_automation'] = None; manual['first_automation_reason'] = 'No safe automation has evidence yet.'
         result = plan(d, manual); assert result.returncode == 0 and 'No safe automation has evidence yet.' in result.stdout
 
         # Card and roadmap contracts hold.
         for key in ('roadmap_id', 'business', 'date', 'revision', 'incomplete', 'stopping_point', 'consent', 'exclusions', 'cards', 'first_move', 'first_automation', 'first_automation_reason', 'owner_approval'):
-            bad = copy.deepcopy(FIXTURE); bad.pop(key); rejected(d, bad, f'missing {key}')
+            bad = copy.deepcopy(FIXTURE); bad.pop(key); rejected(bad, f'missing {key}', f'roadmap missing {key}')
         for key in ('id', 'version', 'action', 'hours_per_month', 'hourly_value', 'annual_labor_value', 'causal_path', 'evidence', 'existing_coverage', 'gaps', 'approval', 'intervention', 'diagnosis', 'proof', 'verdict'):
-            bad = copy.deepcopy(FIXTURE); bad['cards'][0].pop(key); rejected(d, bad, f'missing card {key}')
-        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['annual_labor_value'] = 1; rejected(d, bad, 'derived cost must agree')
-        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['hours_per_month'] = None; rejected(d, bad, 'annual must be null when hours unknown')
-        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['evidence'][0]['label'] = 'guess'; rejected(d, bad, 'evidence label')
-        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['approval'] = {'required': True, 'approver': None, 'gate': None}; rejected(d, bad, 'required approval names approver and gate')
-        bad = copy.deepcopy(FIXTURE); bad['roadmap_id'] = 'id with spaces'; rejected(d, bad, 'identifier')
+            bad = copy.deepcopy(FIXTURE); bad['cards'][0].pop(key); rejected(bad, f'missing card {key}', f'card missing {key}')
+        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['annual_labor_value'] = 1; rejected(bad, 'derived cost must agree', 'derived cost inconsistent')
+        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['hours_per_month'] = None; rejected(bad, 'annual must be null when hours unknown', 'annual_labor_value must be null')
+        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['evidence'][0]['label'] = 'guess'; rejected(bad, 'evidence label', 'evidence[0].label is invalid')
+        bad = copy.deepcopy(FIXTURE); bad['cards'][0]['approval'] = {'required': True, 'approver': None, 'gate': None}; rejected(bad, 'required approval names approver and gate', 'approval.approver must be')
+        bad = copy.deepcopy(FIXTURE); bad['roadmap_id'] = 'id with spaces'; rejected(bad, 'identifier', 'roadmap_id must contain only')
 
         # An incomplete audit prints the stopping point and carries no plan.
         partial = copy.deepcopy(FIXTURE); partial.update({'incomplete': True, 'stopping_point': 'consent interview', 'cards': [], 'plan': None, 'first_move': None, 'first_automation': None, 'first_automation_reason': None})
         pstate = copy.deepcopy(STATE); pstate.update({'incomplete': True, 'stopped_at': 'consent interview'})
         result = plan(d, partial, pstate); assert result.returncode == 0 and 'consent interview' in result.stdout and '1. ' not in result.stdout
-        partial['plan'] = FIXTURE['plan']; rejected(d, partial, 'incomplete roadmap cannot carry a plan', pstate)
+        partial['plan'] = FIXTURE['plan']; rejected(partial, 'incomplete roadmap cannot carry a plan', 'incomplete roadmap cannot carry a plan', pstate)
 
         # State must match the roadmap and keep its own contract.
-        stale = copy.deepcopy(STATE); stale['revision'] = 2; rejected(d, FIXTURE, 'revision mismatch', stale)
-        wrong = copy.deepcopy(STATE); wrong['steps'] = {'meeting-actions': {'status': 'live', 'note': 'x', 'date': 'y'}}; rejected(d, FIXTURE, 'unknown status', wrong)
-        wrong = copy.deepcopy(STATE); wrong['steps'] = {'report-format': {'status': 'done', 'note': 'x', 'date': 'y'}}; rejected(d, FIXTURE, 'a hold cannot be done', wrong)
-        malformed = copy.deepcopy(STATE); malformed['changes'] = [{'revision': 1, 'date': 'x', 'summary': 'y'}]; rejected(d, FIXTURE, 'change revision', malformed)
+        stale = copy.deepcopy(STATE); stale['revision'] = 2; stale['changes'] = [{'revision': 2, 'date': 'x', 'summary': 'y'}]; rejected(FIXTURE, 'revision mismatch', 'identity or revision differ', stale)
+        wrong = copy.deepcopy(STATE); wrong['steps'] = {'meeting-actions': {'status': 'live', 'note': 'x', 'date': 'y'}}; rejected(FIXTURE, 'unknown status', 'is not a step status', wrong)
+        wrong = copy.deepcopy(STATE); wrong['steps'] = {'report-format': {'status': 'done', 'note': 'x', 'date': 'y'}}; rejected(FIXTURE, 'a hold cannot be done', 'is not a hold status', wrong)
+        malformed = copy.deepcopy(STATE); malformed['changes'] = [{'revision': 1, 'date': 'x', 'summary': 'y'}]; rejected(FIXTURE, 'change revision', 'changes[0].revision must be', malformed)
         for key in ('changes', 'steps'):
-            malformed = copy.deepcopy(STATE); malformed.pop(key); rejected(d, FIXTURE, key, malformed)
+            malformed = copy.deepcopy(STATE); malformed.pop(key); rejected(FIXTURE, key, f'state missing {key}', malformed)
 
         # A revision with no change entry, or a malformed evidence entry, is rejected.
         rev = copy.deepcopy(FIXTURE); rev['revision'] = 3; rstate = copy.deepcopy(STATE); rstate['revision'] = 3; rstate['changes'] = [{'revision': 2, 'date': 'x', 'summary': 'y'}]
-        rejected(d, rev, 'one change entry per revision', rstate)
+        rejected(rev, 'one change entry per revision', 'exactly one entry per revision', rstate)
         rstate['changes'].append({'revision': 3, 'date': 'x', 'summary': 'z'}); assert plan(d, rev, rstate).returncode == 0
-        bad_ev = copy.deepcopy(STATE); bad_ev['evidence'] = [1, 'x']; rejected(d, FIXTURE, 'evidence items', bad_ev)
+        bad_ev = copy.deepcopy(STATE); bad_ev['evidence'] = [1, 'x']; rejected(FIXTURE, 'evidence items', 'evidence[0] must be an object', bad_ev)
+        # Every other rule in the contract, one broken value each.
+        for path, value, reason in (
+            (('cards', 0, 'hours_per_month'), -1, 'hours_per_month must be a non-negative number'),
+            (('cards', 0, 'evidence'), {}, 'card.evidence must be an array'),
+            (('cards', 0, 'existing_coverage', 'outputs'), 'none', 'existing_coverage.outputs must be an array'),
+            (('cards', 0, 'gaps'), 'none', 'card.gaps must be an array'),
+            (('cards', 0, 'approval', 'required'), 'yes', 'approval.required must be boolean'),
+            (('cards', 0, 'approval'), {'required': False, 'approver': 'Owner', 'gate': None}, 'must have null approver and gate'),
+            (('cards', 0, 'intervention'), 'magic', 'card.intervention is invalid'),
+            (('cards', 0, 'verdict'), 'magic', 'card.verdict is invalid'),
+            (('cards', 1), FIXTURE['cards'][0], 'duplicate card id'),
+            (('cards',), {}, 'cards must be an array'),
+            (('cards',), [], 'complete roadmap needs cards'),
+            (('plan', 'steps'), [], 'plan.steps must be a non-empty array'),
+            (('consent',), {}, 'consent and exclusions must be arrays'),
+            (('extensions',), {'add': 'x', 'unlocks': 'y'}, 'extensions must be an array'),
+            (('incomplete',), 'no', 'incomplete must be boolean'),
+            (('stopping_point',), 'the interview', 'stopping_point must be null'),
+            (('first_automation_reason',), 'none needed', 'first_automation_reason must be empty'),
+        ): rejected(changed(FIXTURE, *path, value=value), reason, reason)
+        hold = next(i for i, s in enumerate(FIXTURE['plan']['steps']) if s['card'] == 'report-format')
+        rejected(changed(FIXTURE, 'plan', 'steps', hold, 'lane', value='main'), 'a hold never waits in the main lane', 'is a hold and must sit in the parallel lane')
+        partial['plan'] = None
+        for key, value, reason in (('stopping_point', None, 'incomplete roadmap needs stopping_point'), ('first_move', 'meeting-actions', 'cannot claim a first move'), ('first_automation_reason', 'none', 'cannot claim an automation reason')):
+            rejected(changed(partial, key, value=value), reason, reason, pstate)
+        for path, value, reason in ((('consent',), {}, 'state.consent must be an array'), (('incomplete',), 'no', 'state.incomplete must be boolean'), (('steps', 'ghost'), {'status': 'done', 'note': 'x', 'date': 'y'}, 'state.steps.ghost names no card')):
+            rejected(FIXTURE, reason, reason, changed(STATE, *path, value=value))
+        old = copy.deepcopy(rev); old['owner_approval'] = {'roadmap_id': FIXTURE['roadmap_id'], 'roadmap_revision': 1, 'approved_by': 'Owner', 'approved_at': '2026-08-31'}
+        rejected(old, 'an approval binds one revision', 'must bind current roadmap identity and revision', rstate)
+        check_rejected(d)
 
         # No step moves on an unapproved plan; steps move forward only, in plan order, on the owner's recorded words.
-        assert ws('step', workspace(d, FIXTURE, STATE, 'unapproved'), 'meeting-actions', 'approved', '--note', 'no approval yet').returncode != 0
+        refused('the plan is not approved', workspace(d, FIXTURE, STATE, 'unapproved'), 'meeting-actions', 'approved', '--note', 'no approval yet')
+        refused('the audit is incomplete', workspace(d, partial, pstate, 'partial'), 'meeting-actions', 'approved', '--note', 'no plan yet')
         APPROVAL = {'roadmap_id': FIXTURE['roadmap_id'], 'roadmap_revision': FIXTURE['revision'], 'approved_by': 'Owner', 'approved_at': '2026-08-31'}
         approved = copy.deepcopy(FIXTURE); approved['owner_approval'] = APPROVAL
         astate = copy.deepcopy(STATE); astate['owner_approval'] = APPROVAL
         w = workspace(d, approved, astate, 'steps')
-        assert ws('step', w, 'meeting-actions', 'approved').returncode != 0
-        assert ws('step', w, 'lead-follow-up', 'approved', '--note', 'too early').returncode != 0
-        assert ws('step', w, 'meeting-actions', 'done', '--note', 'skipping approval').returncode != 0
+        refused('pass --note', w, 'meeting-actions', 'approved')
+        refused('card is not a step', w, 'ghost', 'approved', '--note', 'x')
+        refused('earlier main-lane steps', w, 'lead-follow-up', 'approved', '--note', 'too early')
+        refused('one status forward', w, 'meeting-actions', 'done', '--note', 'skipping approval')
         out = ws('step', w, 'meeting-actions', 'approved', '--note', 'Owner said go in chat, 2026-09-02'); assert out.returncode == 0, out.stderr
         assert 'Approved, in progress' in out.stdout, 'a step change prints the plan'
         assert json.loads((w / 'state.json').read_text())['steps']['meeting-actions']['note'] == 'Owner said go in chat, 2026-09-02'
         assert ws('step', w, 'meeting-actions', 'done', '--note', 'Page made; seven actions moved; page reopened and read.').returncode == 0
-        assert ws('step', w, 'meeting-actions', 'approved', '--note', 'backwards').returncode != 0
+        refused('one status forward', w, 'meeting-actions', 'approved', '--note', 'backwards')
         after = ws('plan', w).stdout; assert f"1. {first['title']}  [Done]" in after and f"2. {second['title']}  [Next: needs your go]" in after
         assert ws('step', w, 'lead-follow-up', 'approved', '--note', 'Owner approved the draft job, 2026-09-03').returncode == 0
         assert 'Running' in ws('step', w, 'lead-follow-up', 'done', '--note', 'Draft job runs on the owner cron; switch off with the cron toggle.').stdout
-        assert ws('step', w, 'report-format', 'ended').returncode != 0
+        refused('pass --note', w, 'report-format', 'ended')
         assert ws('step', w, 'report-format', 'ended', '--note', 'Owner: two cycles done, decide now').returncode == 0
-        assert ws('step', w, 'calendar-prep-check', 'live', '--note', 'x').returncode != 0
+        refused('is not a move status', w, 'calendar-prep-check', 'live', '--note', 'x')
         assert json.loads((w / 'state.json').read_text())['revision'] == 1, 'status changes do not touch the plan revision'
 
         # Harness discovery finds known stores by convention and unknown session folders by shape; metadata only.
