@@ -45,7 +45,7 @@ def quiet_bin(directory):
     """The whole PATH for a probe, so it sees and starts only what a test plants, never the host's own CLIs."""
     directory.mkdir(exist_ok=True)
     stub(directory, 'systemctl', 'exit 3'); stub(directory, 'launchctl', 'exit 0'); stub(directory, 'docker', 'exit 0')
-    (directory / 'touch').symlink_to(shutil.which('touch'))
+    for tool in ('touch', 'sleep'): (directory / tool).symlink_to(shutil.which(tool))
     return directory
 def closed_port():
     s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close(); return port
@@ -219,6 +219,13 @@ def main():
         bhome = d / 'H[x]'; shutil.copytree(home, bhome)
         inv3 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(bhome), '--json'], text=True, capture_output=True).stdout)
         assert any(r['harness'] == 'claude-code' for r in inv3), 'bracketed home must still be scanned'
+        # Depth 3 under a dot directory is the last level reported, whatever the folder name's case; depth 4 is not opened.
+        deep = d / 'deep'
+        for rel in ('.tool/a/b/Sessions', '.tool/a/b/c/sessions'):
+            (deep / rel).mkdir(parents=True)
+            for i in range(3): (deep / rel / f'{i}.jsonl').write_text('{}')
+        inv4 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(deep), '--json'], text=True, capture_output=True).stdout)
+        assert [Path(r['root']).relative_to(deep).as_posix() for r in inv4] == ['.tool/a/b/Sessions'], inv4
         # A remote login banner before the JSON must not break the remote inventory.
         fake = d / 'bin'; fake.mkdir(); (fake / 'ssh').write_text('#!/bin/sh\necho "[2026-09-02 09:00] Welcome to acme-build-01"\ncat >/dev/null\necho \'[{"harness":"codex","root":"/r","format":"jsonl","files":1,"bytes":10,"oldest":"2026-01-01","newest":"2026-01-02"}]\'\n'); (fake / 'ssh').chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
@@ -242,6 +249,12 @@ def main():
         assert not any(r['kind'] == 'service' for r in rows), 'no Executor or Agent Vault planted, none listed'
         stub(cbin, 'composio', 'exit 1')
         assert by_name(connections(chome, cbin))['composio']['status'] == 'present, not signed in', 'a legacy Composio install that lost its sign-in still shows'
+
+        # Status checks run side by side: each of these two CLIs answers only once the other has started.
+        pbin = quiet_bin(d / 'pbin')
+        for one, other in (('gog', 'glab'), ('glab', 'gog')): stub(pbin, one, f'touch "{pbin}/{one}.up"; while [ ! -e "{pbin}/{other}.up" ]; do sleep 0.05; done')
+        both = by_name(connections(chome, pbin))
+        assert both['gog']['status'] == both['glab']['status'] == 'signed in', both
 
         # A self-hosted Executor shows as a service from its health endpoint, its Docker container, or its CLI.
         ebin = quiet_bin(d / 'ebin')
