@@ -26,7 +26,7 @@ RED = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+(?:(?:\s|\\n)+[A-Za-z0-9+/=]{1,15}(?=(?:\s|\\n)+-----END))?(?:(?:\s|\\n)+-----END [A-Z ]*PRIVATE KEY-----)?"), "<key>"),
     (re.compile(r"\b(\w[\w+.-]{1,20}://)[^\s/@:]{0,100}:[^\s@]{1,200}@"), r"\1<login>@"),
     (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}=\\?[\"']?)[^\s\"'\\]+"), r"\1<secret>"),
-    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}(?:\\?[\"'])?\s?[:=]\s?)(?:\\?\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|(?=[^\s\"']{4})(?=[^\s\"']{0,200}?\d)[^\s\"']+)"), r"\1<secret>"),
+    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}(?:\\?[\"'])?\s{0,9}[:=]\s{0,9})(?:\\\"(?:(?!(?<!\\)\\\")[^\n]){1,200}\\\"|\"(?:[^\"\\\n]|\\.){1,200}\"|'(?:[^'\\\n]|\\.){1,200}'|(?=[^\s\"']{4})(?=[^\s\"']{0,200}?\d)[^\s\"']+)"), r"\1<secret>"),
     (re.compile(r"(?<![A-Za-z0-9/+])(?=[A-Za-z0-9/+]{0,39}\d)(?=[A-Za-z0-9/+]{0,39}[a-z])(?=[A-Za-z0-9/+]{0,39}[A-Z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])"), "<key>"),
     (re.compile(r"(?<![\d.,])\d[\d.]*,\d{2}\s?€|(?<![\d.,])\d[\d.,]*\s?€(?!\s?\d)"), "<amount>"),
     EMAIL,
@@ -237,7 +237,7 @@ def self_test():
                                 (f"{pem}\nMIIEvQIBADANBgkqh/iG9w0B+AASC\nQIDAQAB==\n-----END PRIVATE KEY----- then", "then", "QIDAQAB"),
                                 ("postgres://app:hunter2pass@localhost:5432/db", "@localhost:5432/db", "hunter2"), ("password: hunter2-Blue please", "please", "hunter2"),
                                 ("DB_PASSWORD=opensesame go", "go", "opensesame"), ('DB_PASSWORD="example123" go', "go", "example"), ("password: abc123", "password:", "abc"), (f"it is {fake_aws}", "it is", "K7MDENG"),
-                                ('{"password": "example123", "port": 1}', '"port"', "example"), ('{\\"client_secret\\": \\"open sesame\\"} ok', "ok", "sesame"), ("api_key: 'open sesame' ok", "ok", "sesame"),
+                                ('{"password": "example123", "port": 1}', '"port"', "example"), ('{\\"client_secret\\": \\"open sesame\\"} ok', "ok", "sesame"), ("api_key: 'open sesame' ok", "ok", "sesame"), ("password:  abc123", "password:", "abc"), (r'{"password":"a\"example123"} ok', "ok", "example"), (r'{\"password\":\"a\\\"example\"} ok', "ok", "example"),
                                 ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99")):
             red = redact(raw); assert kept in red and gone not in red, (raw, red)
         for prose in ("Forgot password: third time this week", "Secret: we never call them after 5", "fix clients/acme/website/components/checkout", "the token: whoever holds it can post",
