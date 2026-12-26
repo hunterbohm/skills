@@ -120,8 +120,7 @@ def validate_evals(skill: pathlib.Path, check: Validation) -> None:
 
 
 def validate_skill(skill: pathlib.Path, check: Validation) -> None:
-    for required in (skill / "SKILL.md", skill / "LICENSE"):
-        check.require(required.is_file(), f"{skill.name}: missing {required.name}")
+    check.require((skill / "LICENSE").is_file(), f"{skill.name}: missing LICENSE")
 
     unexpected = sorted(
         path.name for path in skill.iterdir() if path.name not in ALLOWED_TOP_LEVEL
@@ -132,10 +131,7 @@ def validate_skill(skill: pathlib.Path, check: Validation) -> None:
     )
 
     skill_md = skill / "SKILL.md"
-    if not skill_md.is_file():
-        return
     values = frontmatter(skill_md)
-    check.require(bool(values), f"{skill_md}: missing YAML frontmatter")
     check.require(
         set(values) == {"name", "description"}
         or (

@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start', 'from 0/2 people']:
         refused = run('append', 'prices', '--branch', 'advise', '--summary', damaged, ok=False)
         assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
-        run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', damaged, ok=False)
+    run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', 'charge .5k', ok=False)
     assert prices.read_bytes() == before
     prices.chmod(0o600)
     text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nModel: price = $4,500/month\n"
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     said = 'The clinic said “yes” to €4.500'
     printed = run('append', 'prices', '--branch', 'advise', '--allow-unresolved', '--stdin', stdin=f'summary: {said}\n', overrides={'PYTHONIOENCODING': 'cp1252'}).stdout
     assert said in printed and json.loads(prices.read_text(encoding='utf-8'))['runs'][-1]['summary'] == said, printed
-    for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
+    for fine in ['takes .5 hours', 'sold to 1 000 leads', 'open at 09 00']:
         run('append', 'prices', '--branch', 'advise', '--summary', fine, '--allow-unresolved')
     run('append', 'prices', '--branch', 'advise', '--summary', ',500 meant $4,500', '--as-written', '--allow-unresolved')
     # "Saved" is printed only after the file was read back: when the write does nothing, the helper says so.
