@@ -47,6 +47,6 @@ Before writing steps, list what you can use by name: the connections inventory (
 
 ## Read back
 
-The plan reaches the owner only in chat. Print it with `scripts/workspace.py plan <workspace>` and paste it: the title and the one decision per step, main lane first, with its status. Ask one question: "Is this the order?" Change it until the owner says yes. Show a step's lines with `--full` only when the owner asks.
+The plan reaches the owner only in chat. Print it with `scripts/workspace.py plan <workspace>` and paste it: the title and the one decision per step, main lane first, with its status. Then ask the one question step 6 of `SKILL.md` gives.
 
 The plan is proof only when the owner can say, without help, what happens first and what they must approve. A validated file is not proof.
