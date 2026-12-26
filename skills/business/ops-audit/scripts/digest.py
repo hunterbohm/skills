@@ -68,7 +68,7 @@ def text_of(content):
 
 # User rows the harness writes, not the owner. Matched by exact wrapper: an owner may paste markup or start with a tag.
 CLAUDE_HARNESS = re.compile(r"\s*(?:<(task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|system-reminder)>.*</\1>|\[Request interrupted by user(?: for tool use)?\]\s*$)", re.S)
-CODEX_HARNESS = re.compile(r"\s*(?:# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>|<(environment_context|user_instructions|skill|turn_aborted)>.*</\1>)", re.S)
+CODEX_HARNESS = re.compile(r"\s*(?:# AGENTS\.md instructions(?: for [^\n]*)?\n\s*<INSTRUCTIONS>|<(environment_context|user_instructions|skill|turn_aborted)>.*</\1>)", re.S)
 
 
 def typed(text):
@@ -206,6 +206,9 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     picked, eligible, matched, agents = sample(root, recent, largest, min_bytes, record_pattern(harness))
     if not picked:
         raise SystemExit(f"{harness}: {matched} .jsonl files under {root}: {agents} started by an agent or a script, {matched - agents} under {min_bytes} bytes; nothing digested" if matched else f"{harness}: no .jsonl session records under {root}; this digester reads JSONL only. Record a stated limit.")
+    old = os.path.join(out, "index.json")
+    if os.path.isfile(old) and json.load(open(old, encoding="utf-8"))["root"] != hide_email(root):
+        raise SystemExit(f"{harness}: {out} already holds the digests of another store, and its counts would be lost. Give this one its own --out folder.")
     index = {"harness": harness, "root": hide_email(root), "eligible_files": eligible, "sampled": [], "generated": dt.date.today().isoformat()}
     for path in picked:
         text, meta = digest_one(path, harness, max_chars)
@@ -277,7 +280,7 @@ def self_test():
         d = open(glob.glob(os.path.join(tmp, "long-turn-out", "*.md"))[0], encoding="utf-8").read(); assert "OWNER : w w" in d and "AGENT: x x" in d and "AGENT: y y" in d, "one long turn must fit the digest"
         codex_row = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
         kept = ["# AGENTS.md instructions for tests are wrong, fix them", "<skill> is missing its closing tag"]
-        injected = ["# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>", "<environment_context>x</environment_context>", "<skill>\nx\n</skill>"]
+        injected = ["# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>", "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>", "<environment_context>x</environment_context>", "<skill>\nx\n</skill>"]
         assert [t[1] for t in turns_codex(map(codex_row, injected + kept)) if t[0] == "user"] == kept
         cx = os.path.join(tmp, "cx"); os.makedirs(cx)
         for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}}), ("script", "exec")):
@@ -295,6 +298,9 @@ def self_test():
             with open(os.path.join(deep, f"{n}.jsonl"), "w") as f: f.write(json.dumps({"type": "user", "message": {"role": "user", "content": f"MARKER number {n}"}}) + "\n")
         run(long_root, "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0)
         assert len(glob.glob(os.path.join(tmp, "long-out", "*.md"))) == 3, "long project names must not collide"
+        run(long_root, "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0)  # the same store again is fine
+        try: run(os.path.join(tmp, "who"), "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0); raise AssertionError("a second store must not replace the first one's index")
+        except SystemExit as e: assert "its own --out folder" in str(e), e
         empty = os.path.join(tmp, "empty"); os.makedirs(empty); open(os.path.join(empty, "x.json"), "w").write("{}")
         try: run(empty, "gemini-cli", os.path.join(tmp, "empty-out"), 20, 10, 6000, 0); raise AssertionError("empty store must fail loudly")
         except SystemExit as e: assert "reads JSONL only" in str(e), e
