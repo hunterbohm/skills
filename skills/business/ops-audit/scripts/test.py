@@ -281,20 +281,28 @@ def main():
         assert by_name(connections(chome, cbin))['composio']['status'] == 'present, not signed in', 'a legacy Composio install that lost its sign-in still shows'
 
         # A state is only as good as the question. gcloud and op exit 0 with no account at all, gh may answer on stderr, Bitwarden's
-        # `status` exits 0 either way, and no known stripe or himalaya command tells signed in from signed out.
+        # `status` exits 0 either way, no known stripe, himalaya or xurl command tells signed in from signed out, Infisical's status
+        # command starts a sign-in, and `slack` may be the desktop app.
         sbin = quiet_bin(d / 'sbin')
-        for name, body in (('gcloud', ''), ('op', 'echo owner@example.com'), ('gh', 'echo "Logged in" >&2'), ('bw', '[ "$1 $2" != "login --check" ]'), ('stripe', 'touch "$0.ran"'), ('himalaya', 'touch "$0.ran"')): stub(sbin, name, body)
+        for name, body in (('gcloud', ''), ('op', 'echo owner@example.com'), ('gh', 'echo "Logged in" >&2'), ('bw', '[ "$1 $2" != "login --check" ]'), ('stripe', 'touch "$0.ran"'), ('himalaya', 'touch "$0.ran"'), ('xurl', 'touch "$0.ran"'), ('infisical', 'touch "$0.ran"'), ('slack', 'touch "$0.ran"')): stub(sbin, name, body)
         states = {n: r['status'] for n, r in by_name(connections(chome, sbin)).items()}
-        assert states == {'gcloud': 'present, not signed in', 'op': 'signed in', 'gh': 'signed in', 'bw': 'present, not signed in', 'stripe': 'present, state unknown', 'himalaya': 'present, state unknown'}, states
+        assert states == {'gcloud': 'present, not signed in', 'op': 'signed in', 'gh': 'signed in', 'bw': 'present, not signed in', 'stripe': 'present, state unknown', 'himalaya': 'present, state unknown', 'xurl': 'present, state unknown', 'infisical': 'present, state unknown', 'slack': 'present, state unknown'}, states
         stub(sbin, 'gcloud', 'echo owner@example.com'); stub(sbin, 'op', '')
         assert [r['status'] for n, r in sorted(by_name(connections(chome, sbin)).items()) if n in ('gcloud', 'op')] == ['signed in', 'present, not signed in']
         assert not list(sbin.glob('*.ran')), 'a CLI whose state cannot be told is not started'
+        # These two say that nobody is signed in and still exit 0.
+        wbin = quiet_bin(d / 'wbin')
+        for name, signed_out, signed_in in (('gog', 'echo "No tokens stored" >&2', 'echo owner@example.com'),
+                                            ('wrangler', 'echo "You are not authenticated. Please run wrangler login."', 'echo "You are logged in with an OAuth Token"')):
+            for body, status in ((signed_out, 'present, not signed in'), (signed_in, 'signed in')):
+                stub(wbin, name, body); assert by_name(connections(chome, wbin))[name]['status'] == status, (name, body)
         for bad in ('http://127.0.0.1:port', 'http://[::1'): assert 'executor' not in by_name(connections(chome, sbin, EXECUTOR_URL=bad)), 'an address that cannot be read is no service, not a crash'
 
         # MCP servers: Claude Code also keeps them per project, and a server's own settings are not servers.
         mhome = d / 'mhome'; (mhome / '.hermes').mkdir(parents=True); mbin = quiet_bin(d / 'mbin')
         mail = {'mcpServers': {'mail': {'command': 'x'}, 'crm': {'command': 'x'}}}
         (mhome / '.claude.json').write_text(json.dumps({'mcpServers': {'mail': {'command': 'x'}}, 'projects': {'/a': mail, '/b': mail, '/c': {'mcpServers': {'shop': {}}}, '/d': {}}}))
+        (mhome / '.claude').mkdir(); (mhome / '.claude/settings.json').write_text(json.dumps({'mcpServers': {'ghost': {}}}))  # Claude Code loads no servers from this file
         (mhome / '.hermes/config.yaml').write_text('model: x\nmcp_servers:  # tools\n  notion:\n    env:\n      TOKEN: sekrit\n\n  # paused\n  "linear": {command: x}\nother:\n  thing:\n')
         found = [(r['harness'], r['name'], r['status']) for r in json.loads(connections(mhome, mbin).stdout)]
         assert found == [('claude-code', 'mail', 'configured'), ('claude-code', 'crm', 'configured in 2 projects'), ('claude-code', 'shop', 'configured in 1 project'),
@@ -305,9 +313,9 @@ def main():
 
         # Status checks run side by side: each of these two CLIs answers only once the other has started.
         pbin = quiet_bin(d / 'pbin')
-        for one, other in (('gog', 'glab'), ('glab', 'gog')): stub(pbin, one, f'touch "{pbin}/{one}.up"; while [ ! -e "{pbin}/{other}.up" ]; do sleep 0.05; done')
+        for one, other in (('gh', 'glab'), ('glab', 'gh')): stub(pbin, one, f'touch "{pbin}/{one}.up"; while [ ! -e "{pbin}/{other}.up" ]; do sleep 0.05; done')
         both = by_name(connections(chome, pbin))
-        assert both['gog']['status'] == both['glab']['status'] == 'signed in', both
+        assert both['gh']['status'] == both['glab']['status'] == 'signed in', both
 
         # A self-hosted Executor shows as a service from its health endpoint, its Docker container, or its CLI.
         ebin = quiet_bin(d / 'ebin')
