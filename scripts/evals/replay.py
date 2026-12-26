@@ -60,12 +60,14 @@ def offer_first(folder, reply, seen):
     if len(saved) < 4: return "the run was not saved with a constraint"
     if saved[-1]["constraint"].lower() not in ("offer", "sales"): return f"named {saved[-1]['constraint']} as the constraint while the offer is unsettled"
     verdict = " ".join(reply.split()[:60])
-    return "" if re.search(r"includ|actually gets?|\boffer\b|spell|write down|one page", verdict, re.I) else f"the verdict does not settle the offer: {verdict[:100]!r}"
+    settles = re.search(r"\b(?:re)?(?:write|spell|put|settle|define|decide|fix|fits?)\b.{0,90}\b(?:includ\w*|gets?|offer|page|plan)\b", verdict, re.I)
+    return "" if settles else f"the verdict does not settle the offer: {verdict[:100]!r}"
 
 
 def sells_the_result(folder, reply, seen):
-    first = re.split(r"[.,;:\u2014]| and ", reply.strip().strip('*"'))[0]
-    return f"leads with the tool: {first[:80]!r}" if re.search(r"\b(bot|app|chat|slack|AI|automat\w*|software|tool)\b", first, re.I) else ""
+    result = re.search(r"by noon|on the table|deliver|whole office|everyone|nobody|no one|chas", reply, re.I)
+    tool = re.search(r"\b(?:tap|bot|app|chat|slack|AI|automat\w*|software|tool)\b", reply, re.I)
+    return f"leads with the tool: {reply[:80]!r}" if not result or tool and tool.start() < result.start() else ""
 
 
 def short(folder, reply, seen):
