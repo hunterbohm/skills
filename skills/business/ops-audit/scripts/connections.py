@@ -6,15 +6,15 @@
 
 Four kinds: connector and vendor CLIs on PATH with their sign-in state, MCP servers configured per
 harness, secret stores, and connector services (a self-hosted Executor, an Agent Vault broker).
-Values, tokens, URLs with keys, and account identities are never printed; a status command's output
-is used only for its exit code, and a service probe sends no credentials and prints no URL from the
-environment, only the variable's name.
+Values, tokens, URLs with keys, and account identities are never printed. A status command's text is
+dropped; only its exit code counts, and for two CLIs whether it printed anything. A service probe sends
+no credentials and prints no URL from the environment, only the variable's name.
 """
 from __future__ import annotations
-import argparse, json, os, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
+import argparse, collections, json, os, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-# name, status command (read-only, exit 0 means signed in), what it is
+# name, status command (read-only, exit 0 means signed in; [] when none tells signed in from signed out), what it is
 CLIS = [
     ("composio", ["composio", "whoami"], "connector layer for many apps (Composio)"),
     ("gog", ["gog", "auth", "list"], "Google CLI: Gmail, Calendar, Drive"),
@@ -25,21 +25,22 @@ CLIS = [
     ("az", ["az", "account", "show"], "Azure CLI"),
     ("vercel", ["vercel", "whoami"], "Vercel CLI"),
     ("wrangler", ["wrangler", "whoami"], "Cloudflare CLI"),
-    ("stripe", ["stripe", "config", "--list"], "Stripe CLI"),
+    ("stripe", [], "Stripe CLI"),
     ("slack", ["slack", "auth", "list"], "Slack CLI"),
-    ("himalaya", ["himalaya", "account", "list"], "IMAP mail CLI"),
+    ("himalaya", [], "IMAP mail CLI"),
     ("infisical", ["infisical", "user", "get", "token"], "secret store"),
     ("op", ["op", "account", "list"], "secret store (1Password)"),
-    ("bw", ["bw", "status"], "secret store (Bitwarden)"),
+    ("bw", ["bw", "login", "--check"], "secret store (Bitwarden)"),
     ("vault", ["vault", "token", "lookup"], "secret store (HashiCorp)"),
     ("doppler", ["doppler", "me"], "secret store (Doppler)"),
     ("secrets", None, "secret wrapper CLI (runs commands without exposing keys)"),
 ]
+EMPTY_IS_SIGNED_OUT = ("gcloud", "op")   # these list accounts: with none they print nothing and still exit 0
 EXECUTOR_DEFAULT = "http://127.0.0.1:4788"   # Executor's default loopback address
 PROBE_TIMEOUT = 2
 # harness, config file relative to home, how to read server names
 MCP_CONFIGS = [
-    ("claude-code", ".claude.json", "json:mcpServers"),
+    ("claude-code", ".claude.json", "claude:mcpServers"),
     ("claude-code", ".claude/settings.json", "json:mcpServers"),
     ("codex", ".codex/config.toml", "toml:mcp_servers"),
     ("opencode", ".config/opencode/opencode.json", "json:mcp"),
@@ -50,16 +51,17 @@ MCP_CONFIGS = [
 
 
 def cli_row(name, cmd, what, home):
-    if not shutil.which(cmd[0] if cmd else name): return []
-    status = exit_code(cmd, home, 12) if cmd else None
+    if not shutil.which(name): return []
+    status = exit_code(cmd, home, 12, name in EMPTY_IS_SIGNED_OUT) if cmd else None
     status = "present" if cmd is None else {0: "signed in", None: "present, state unknown"}.get(status, "present, not signed in")
-    return [{"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(cmd[0] if cmd else name)}]
+    return [{"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(name)}]
 
 
-def exit_code(cmd, home, timeout):
+def exit_code(cmd, home, timeout, empty_fails=False):
     """Run a read-only status command and keep only its exit code; None when it cannot run."""
-    try: return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, HOME=home)).returncode
+    try: done = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, env=dict(os.environ, HOME=home))
     except (subprocess.TimeoutExpired, OSError): return None
+    return 1 if empty_fails and not done.stdout.strip() else done.returncode
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -69,10 +71,12 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def http_health(base):
     """GET <origin>/health with no credentials and no redirects. Returns 'healthy', 'reachable', or None. Path,
     query and user info in the configured URL are dropped, so nothing secret in it leaves this machine."""
-    u = urllib.parse.urlsplit(base)
+    try:
+        u = urllib.parse.urlsplit(base); port = f":{u.port}" if u.port else ""
+    except ValueError: return None  # not a usable address, such as http://127.0.0.1:port
     if u.scheme not in ("http", "https") or not u.hostname: return None
     host = f"[{u.hostname}]" if ":" in u.hostname else u.hostname
-    url = f"{u.scheme}://{host}{f':{u.port}' if u.port else ''}/health"
+    url = f"{u.scheme}://{host}{port}/health"
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
         with opener.open(urllib.request.Request(url, method="GET"), timeout=PROBE_TIMEOUT) as r: return "healthy" if 200 <= r.status < 300 else "reachable"
@@ -130,7 +134,7 @@ def agent_vault_row(home):
 def mcp_names(path, how):
     kind, key = how.split(":", 1)
     text = open(path, encoding="utf-8").read()
-    if kind == "json":
+    if kind in ("json", "claude"):
         data = json.loads(text); node = data.get(key) or {}
         return sorted(k for k in node) if isinstance(node, dict) else []
     if kind == "toml":
@@ -139,11 +143,18 @@ def mcp_names(path, how):
             data = tomllib.loads(text); node = data.get(key) or {}
             return sorted(k for k in node) if isinstance(node, dict) else []
         except Exception:
-            return sorted(set(re.findall(rf"^\[{re.escape(key)}\.([A-Za-z0-9_.-]+)\]", text, re.M)))
+            return sorted(set(n.strip('"') for n in re.findall(rf"""^\[{re.escape(key)}\.("[^"]+"|[\w-]+)(?:\.[^\]]+)?\]""", text, re.M)))  # [mcp_servers.x.env] belongs to x
     if kind == "yaml":
-        block = re.search(rf"^{re.escape(key)}:\s*\n((?:[ \t]+.*\n?)+)", text, re.M)
-        return sorted(set(re.findall(r"^[ \t]{2,}([A-Za-z0-9_.-]+):\s*(?:\n|\{|$)", block.group(1), re.M))) if block else []
+        block = re.search(rf"^{re.escape(key)}:[ \t]*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)+)", text + "\n", re.M)
+        first = block and re.search(r"^([ \t]+)[^\s#]", block[1], re.M)  # the first indent holds the servers; anything deeper is their settings
+        return sorted(set(re.findall(rf"""^{first[1]}["']?([\w.-]+)["']?:[ \t]*(?:#.*|\{{.*)?$""", block[1], re.M))) if first else []
     return []
+
+
+def project_servers(path):
+    """MCP servers Claude Code holds for single projects: {name: how many projects have it}."""
+    projects = json.load(open(path, encoding="utf-8")).get("projects") or {}
+    return collections.Counter(n for p in projects.values() if isinstance(p, dict) for n in p.get("mcpServers") or {})
 
 
 def mcp_rows(home):
@@ -151,9 +162,10 @@ def mcp_rows(home):
     for harness, rel, how in MCP_CONFIGS:
         path = os.path.join(home, rel)
         if not os.path.isfile(path): continue
-        try: names = mcp_names(path, how)
+        try: names = mcp_names(path, how); projects = project_servers(path) if how.startswith("claude:") else {}
         except Exception as e: rows.append({"kind": "mcp", "name": f"(unreadable {rel})", "status": str(e)[:60], "what": "MCP config", "harness": harness, "where": path}); continue
-        for n in names: rows.append({"kind": "mcp", "name": n, "status": "configured", "what": "MCP server", "harness": harness, "where": path})
+        states = {n: f"configured in {count} project{'s' * (count > 1)}" for n, count in sorted(projects.items()) if n not in names}
+        for n, status in {**dict.fromkeys(names, "configured"), **states}.items(): rows.append({"kind": "mcp", "name": n, "status": status, "what": "MCP server", "harness": harness, "where": path})
     return rows
 
 

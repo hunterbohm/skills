@@ -9,7 +9,7 @@ sessions-like folder full of records is reported as "unknown" so the owner can n
 Nothing is opened beyond file names, sizes, and modification times.
 """
 from __future__ import annotations
-import argparse, datetime as dt, glob, json, os, subprocess, sys
+import argparse, datetime as dt, glob, json, os, re, subprocess, sys
 
 # name, roots (globs relative to home), record glob inside a root, format
 KNOWN = [
@@ -68,7 +68,9 @@ def inventory(home):
             depth = cur[len(dot):].count(os.sep)
             if any(s in cur for s in SKIP): dirs[:] = []; continue
             if os.path.basename(cur).lower() in GENERIC_DIRS and os.path.realpath(cur) not in claimed and not any(os.path.realpath(cur).startswith(c + os.sep) for c in claimed):
-                records = [os.path.join(cur, f) for f in files if f.endswith(GENERIC_EXT)]
+                # Some agents file sessions by day (sessions/2026/09/01). Only date folders are opened: an editor's file history is nested too.
+                dated = [f for d in dirs if re.fullmatch(r"20\d\d(-\d\d){0,2}", d) for f in glob.glob(os.path.join(glob.escape(os.path.join(cur, d)), "**/*"), recursive=True)]
+                records = [f for f in files + dated if f.endswith(GENERIC_EXT) and f[0] != "."]
                 if len(records) >= 3:
                     stat = scan_root(cur, "**/*")
                     found.append({"harness": "unknown", "root": cur, "format": "mixed", **stat}); claimed.add(os.path.realpath(cur)); dirs[:] = []
