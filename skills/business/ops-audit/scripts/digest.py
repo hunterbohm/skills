@@ -22,12 +22,12 @@ def label(sub): return lambda m: sub if m[1] else m[0]
 # base64url, a number array) take time that grows with the square of its length.
 EMAIL = (re.compile(r"[\w.+-]+(@[\w-]+\.[\w.-]+)?"), label("<email>"))
 RED = [
-    # Secrets named by what stands beside them. Each scan is bounded, and a labelled value needs a digit, so "Forgot password: third time" stays readable.
+    # Secrets named by what stands beside them. Each scan is bounded, and a labelled value needs quotes or a digit, so "Forgot password: third time" stays readable.
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?:\s|\\n)+[A-Za-z0-9+/=]{16,})+(?:(?:\s|\\n)+[A-Za-z0-9+/=]{1,15}(?=(?:\s|\\n)+-----END))?(?:(?:\s|\\n)+-----END [A-Z ]*PRIVATE KEY-----)?"), "<key>"),
     (re.compile(r"\b(\w[\w+.-]{1,20}://)[^\s/@:]{0,100}:[^\s@]{1,200}@"), r"\1<login>@"),
-    (re.compile(r"(?i)\b(\w{0,40}(?:password|passwd|secret|token|api_?key)\w{0,40}=)[^\s\"']+"), r"\1<secret>"),
-    (re.compile(r"(?i)\b((?:password|passwd|pwd|secret|token|api[ _-]?key)\s?[:=]\s?[\"']?)(?=\S{8})(?=\S{0,200}?\d)\S+"), r"\1<secret>"),
-    (re.compile(r"(?i)((?:aws|secret)[^\n]{0,60}?[\s\"'=:])(?-i:(?=[A-Za-z0-9/+]{0,39}\d)(?=[A-Za-z0-9/+]{0,39}[a-z])(?=[A-Za-z0-9/+]{0,39}[A-Z])[A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])"), r"\1<key>"),
+    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}=\\?[\"']?)[^\s\"'\\]+"), r"\1<secret>"),
+    (re.compile(r"(?i)(\b\w{0,40}(?:password|passwd|pwd|secret|token|api[ _-]?key)\w{0,40}(?:\\?[\"'])?\s?[:=]\s?)(?:\\?\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|(?=[^\s\"']{4})(?=[^\s\"']{0,200}?\d)[^\s\"']+)"), r"\1<secret>"),
+    (re.compile(r"(?<![A-Za-z0-9/+])(?=[A-Za-z0-9/+]{0,39}\d)(?=[A-Za-z0-9/+]{0,39}[a-z])(?=[A-Za-z0-9/+]{0,39}[A-Z])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+])"), "<key>"),
     (re.compile(r"(?<![\d.,])\d[\d.]*,\d{2}\s?€|(?<![\d.,])\d[\d.,]*\s?€(?!\s?\d)"), "<amount>"),
     EMAIL,
     (re.compile(r"(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,4}\)?){2,5}(?![\w])"), "<phone>"),
@@ -236,7 +236,9 @@ def self_test():
         for raw, kept, gone in ((f"aws_secret_access_key = {fake_aws} ok", "ok", "K7MDENG"), (f"my aws secret {fake_aws}", "my aws", "K7MDENG"),
                                 (f"{pem}\nMIIEvQIBADANBgkqh/iG9w0B+AASC\nQIDAQAB==\n-----END PRIVATE KEY----- then", "then", "QIDAQAB"),
                                 ("postgres://app:hunter2pass@localhost:5432/db", "@localhost:5432/db", "hunter2"), ("password: hunter2-Blue please", "please", "hunter2"),
-                                ("DB_PASSWORD=opensesame go", "go", "opensesame"), ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99")):
+                                ("DB_PASSWORD=opensesame go", "go", "opensesame"), ('DB_PASSWORD="example123" go', "go", "example"), ("password: abc123", "password:", "abc"), (f"it is {fake_aws}", "it is", "K7MDENG"),
+                                ('{"password": "example123", "port": 1}', '"port"', "example"), ('{\\"client_secret\\": \\"open sesame\\"} ok', "ok", "sesame"), ("api_key: 'open sesame' ok", "ok", "sesame"),
+                                ("token: abc123def456", "token:", "abc123"), ("total 1.250,00 € due", "due", "250"), ("nur 99 € pro Monat", "pro Monat", "99")):
             red = redact(raw); assert kept in red and gone not in red, (raw, red)
         for prose in ("Forgot password: third time this week", "Secret: we never call them after 5", "fix clients/acme/website/components/checkout", "the token: whoever holds it can post",
                       f"I see '{pem}' in the log. Why?", "ran it 3 times in 2025"): assert redact(prose) == prose, redact(prose)
