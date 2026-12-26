@@ -66,13 +66,15 @@ def inventory(home):
         if not os.path.isdir(dot) or any(s in dot for s in SKIP): continue
         for cur, dirs, files in os.walk(dot):
             depth = cur[len(dot):].count(os.sep)
-            if depth > 3: dirs[:] = []; continue
             if any(s in cur for s in SKIP): dirs[:] = []; continue
             if os.path.basename(cur).lower() in GENERIC_DIRS and os.path.realpath(cur) not in claimed and not any(os.path.realpath(cur).startswith(c + os.sep) for c in claimed):
                 records = [os.path.join(cur, f) for f in files if f.endswith(GENERIC_EXT)]
                 if len(records) >= 3:
                     stat = scan_root(cur, "**/*")
                     found.append({"harness": "unknown", "root": cur, "format": "mixed", **stat}); claimed.add(os.path.realpath(cur)); dirs[:] = []
+            # Depth 3 is the last level reported, so open a depth-3 folder only when its name can match. Package caches keep most of their folders there.
+            if depth == 2: dirs[:] = [d for d in dirs if d.lower() in GENERIC_DIRS]
+            elif depth > 2: dirs[:] = []
     return found
 
 

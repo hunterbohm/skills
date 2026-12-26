@@ -12,6 +12,7 @@ environment, only the variable's name.
 """
 from __future__ import annotations
 import argparse, json, os, re, shutil, subprocess, sys, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 # name, status command (read-only, exit 0 means signed in), what it is
 CLIS = [
@@ -48,14 +49,11 @@ MCP_CONFIGS = [
 ]
 
 
-def cli_rows(home):
-    rows = []
-    for name, cmd, what in CLIS:
-        if not shutil.which(cmd[0] if cmd else name): continue
-        status = exit_code(cmd, home, 12) if cmd else None
-        status = "present" if cmd is None else {0: "signed in", None: "present, state unknown"}.get(status, "present, not signed in")
-        rows.append({"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(cmd[0] if cmd else name)})
-    return rows
+def cli_row(name, cmd, what, home):
+    if not shutil.which(cmd[0] if cmd else name): return []
+    status = exit_code(cmd, home, 12) if cmd else None
+    status = "present" if cmd is None else {0: "signed in", None: "present, state unknown"}.get(status, "present, not signed in")
+    return [{"kind": "cli", "name": name, "status": status, "what": what, "harness": None, "where": shutil.which(cmd[0] if cmd else name)}]
 
 
 def exit_code(cmd, home, timeout):
@@ -161,7 +159,11 @@ def mcp_rows(home):
 
 def inventory(home):
     home = os.path.abspath(os.path.expanduser(home))
-    return cli_rows(home) + executor_row(home) + agent_vault_row(home) + mcp_rows(home)
+    checks = [lambda cli=cli: cli_row(*cli, home) for cli in CLIS] + [lambda f=f: f(home) for f in (executor_row, agent_vault_row, mcp_rows)]
+    # A check mostly waits on the network or a hung CLI, so run them side by side; rows keep the table's order. Two per
+    # core at most, so CLIs that burn CPU at start-up cannot starve each other into their timeouts on an old machine.
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    with ThreadPoolExecutor(2 * cores) as pool: return [row for rows in pool.map(lambda check: check(), checks) for row in rows]
 
 
 def table(rows, host):
