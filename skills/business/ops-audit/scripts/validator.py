@@ -191,7 +191,7 @@ def validate_step_status(value, where, kind=None):
     value = obj(value, where)
     required(value, ("status", "note", "date"), where)
     allowed = STATUSES_BY_KIND[kind] if kind else STEP_STATUSES + HOLD_STATUSES
-    if value["status"] not in allowed: fail(f"{where}.status is not a {kind or 'step'} status")
+    if value["status"] not in allowed: fail(f"{where}.status is not a {kind or 'step'} status" + ("; if a change turned this step into or out of a hold, delete its entry" if kind else ""))
     string(value["note"], f"{where}.note"); string(value["date"], f"{where}.date")
     return value
 

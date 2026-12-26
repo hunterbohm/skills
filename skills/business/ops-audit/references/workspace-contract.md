@@ -19,11 +19,11 @@ The owner speaks in chat. The agent applies the change to `roadmap.json`, increm
 
 ## A stopped audit
 
-When the owner stops before there is a plan, write both files, with every field their schemas require, so `plan` can say where to continue. `state.json` has `incomplete` true and the stopping point in `stopped_at`. `roadmap.json` has `incomplete` true, the stopping point in `stopping_point`, the cards, consent, and exclusions so far, or empty lists, and null for `plan`, `first_move`, `first_automation`, `first_automation_reason`, and `owner_approval`. Write "unknown" for a `business` nobody has named yet.
+When the owner stops before there is a plan, write both files, with every field their schemas require, so `plan` can say where to continue. `state.json` has `incomplete` true and the stopping point in `stopped_at`. `roadmap.json` has `incomplete` true, the stopping point in `stopping_point`, the finished cards, consent, and exclusions so far, or empty lists, and null for `plan`, `first_move`, `first_automation`, `first_automation_reason`, and `owner_approval`. Write "unknown" for a `business` nobody has named yet.
 
 ## Step status
 
-`state.steps` is keyed by card ID: `{"status": ..., "note": ..., "date": ...}`. A move or automation runs `proposed → approved → done`; a hold runs `holding → ended`. A missing entry means the first status. `approved` carries the owner's words; `done` carries what was done and how it was checked. Status changes never touch the plan revision. When a change drops a card, delete its entry here and keep its last status in the change's `summary`.
+`state.steps` is keyed by card ID: `{"status": ..., "note": ..., "date": ...}`. A move or automation runs `proposed → approved → done`; a hold runs `holding → ended`. A missing entry means the first status. `approved` carries the owner's words; `done` carries what was done and how it was checked. Status changes never touch the plan revision. When a change drops a card, or turns a step into or out of a hold, delete its entry here and keep its last status in the change's `summary`.
 
 `scripts/workspace.py` is the only writer of step status and the only printer of the plan. `plan` validates both files and prints the plan as chat text, the title and the one decision per step, or every line with `--full`. `step` refuses to move anything on a plan that is not approved at its current revision, moves a step one status forward, refuses a main-lane step until every earlier main-lane step is done, refuses any change without a note, and prints the plan afterwards.
 
