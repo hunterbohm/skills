@@ -162,7 +162,8 @@ def inventory(home):
     checks = [lambda cli=cli: cli_row(*cli, home) for cli in CLIS] + [lambda f=f: f(home) for f in (executor_row, agent_vault_row, mcp_rows)]
     # A check mostly waits on the network or a hung CLI, so run them side by side; rows keep the table's order. Two per
     # core at most, so CLIs that burn CPU at start-up cannot starve each other into their timeouts on an old machine.
-    with ThreadPoolExecutor(2 * (os.cpu_count() or 1)) as pool: return [row for rows in pool.map(lambda check: check(), checks) for row in rows]
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+    with ThreadPoolExecutor(2 * cores) as pool: return [row for rows in pool.map(lambda check: check(), checks) for row in rows]
 
 
 def table(rows, host):
