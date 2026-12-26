@@ -130,8 +130,8 @@ def validate_plan(plan, cards, first_move, first_automation):
     missing = set(by_id) - seen
     if missing: fail("every card must appear in exactly one step; missing " + ", ".join(sorted(missing)))
     main = [step for step in steps if step["lane"] == "main"]
-    if not main: fail("plan needs at least one main-lane step")
-    if main[0]["card"] != first_move: fail("the first main-lane step must be first_move")
+    if not main and any(step_kind(card) != "hold" for card in cards): fail("plan needs at least one main-lane step")
+    if (main[0]["card"] if main else None) != first_move: fail("the first main-lane step must be first_move" if main else "a plan of holds has no first_move")
     automations = [step["card"] for step in steps if step_kind(by_id[step["card"]]) == "automation"]
     if automations and automations[0] != first_automation: fail("first_automation must be the first automation step in the plan")
     if not automations and first_automation is not None: fail("first_automation names a card that is not an automation step")
@@ -169,7 +169,7 @@ def validate_roadmap(roadmap):
         return roadmap
     if not roadmap["cards"]: fail("complete roadmap needs cards")
     if roadmap["stopping_point"] is not None: fail("complete roadmap stopping_point must be null")
-    if roadmap["first_move"] not in ids: fail("first_move must name a card")
+    if roadmap["first_move"] is not None and roadmap["first_move"] not in ids: fail("first_move must name a card")
     automation = roadmap["first_automation"]
     if automation is None:
         string(roadmap["first_automation_reason"], "first_automation_reason")

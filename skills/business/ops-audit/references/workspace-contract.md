@@ -15,7 +15,11 @@ Read `state.json` before every write. Preserve roadmap ID, revision, card IDs an
 
 ## Feedback and revisions
 
-The owner speaks in chat. The agent applies the change to `roadmap.json`, increments `revision` in both files, appends `{revision, date, summary}` to `state.changes`, and reads the plan back. Never edit a card or a step without a change entry. Approval binds one revision; a change after approval needs a new approval.
+The owner speaks in chat. The agent applies the change to `roadmap.json`, increments `revision` and sets `owner_approval` to null in both files, appends `{revision, date, summary}` to `state.changes`, and reads the plan back. Never edit a card or a step without a change entry. Approval binds one revision; a change after approval needs a new approval.
+
+## A stopped audit
+
+When the owner stops before there is a plan, write both files, with every field their schemas require, so `plan` can say where to continue. `state.json` has `incomplete` true and the stopping point in `stopped_at`. `roadmap.json` has `incomplete` true, the stopping point in `stopping_point`, the cards, consent, and exclusions so far, or empty lists, and null for `plan`, `first_move`, `first_automation`, `first_automation_reason`, and `owner_approval`. Write "unknown" for a `business` nobody has named yet.
 
 ## Step status
 

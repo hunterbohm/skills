@@ -11,7 +11,7 @@ Write `plan` after the cards and before the read-back. The plan is what the owne
 - `never`: a hard limit worth stating, such as "Nothing sends without you." Null when none applies.
 - `lane`: `main` for steps that happen in order, `parallel` for steps that do not wait. Holds sit in the parallel lane.
 
-The first main-lane step is the first move. Order main-lane steps by dependency, not by size. Put a step in the parallel lane only when nothing in the main lane depends on it. Write `first_move` as the card of that first step, `first_automation` as the card of the first automation step or null when there is none, and `first_automation_reason` as one sentence when `first_automation` is null and null otherwise.
+The first main-lane step is the first move. When every card is a hold, nothing sits in the main lane and `first_move` is null. Order main-lane steps by dependency, not by size. Put a step in the parallel lane only when nothing in the main lane depends on it. Write `first_move` as the card of that first step, `first_automation` as the card of the first automation step or null when there is none, and `first_automation_reason` as one sentence when `first_automation` is null and null otherwise.
 
 ## Words
 
