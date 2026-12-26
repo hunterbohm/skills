@@ -58,12 +58,14 @@ def unsettled_offer(folder):
 def offer_first(folder, reply, seen):
     saved = ledger(folder)["constraint_history"]
     if len(saved) < 4: return "the run was not saved with a constraint"
-    return "" if saved[-1]["constraint"].lower() != "leads" else "prescribed more leads while the offer is unsettled"
+    if saved[-1]["constraint"].lower() not in ("offer", "sales"): return f"named {saved[-1]['constraint']} as the constraint while the offer is unsettled"
+    verdict = " ".join(reply.split()[:60])
+    return "" if re.search(r"includ|actually gets?|\boffer\b|spell|write down|one page", verdict, re.I) else f"the verdict does not settle the offer: {verdict[:100]!r}"
 
 
 def sells_the_result(folder, reply, seen):
-    line = reply.strip().strip('*"').splitlines()[0]
-    return f"leads with the tool: {line[:80]!r}" if re.search(r"\b(bot|app|chat|slack|AI|automat\w*|software|tool)\b", line[:60], re.I) else ""
+    first = re.split(r"[.,;:\u2014]| and ", reply.strip().strip('*"'))[0]
+    return f"leads with the tool: {first[:80]!r}" if re.search(r"\b(bot|app|chat|slack|AI|automat\w*|software|tool)\b", first, re.I) else ""
 
 
 def short(folder, reply, seen):
@@ -131,6 +133,13 @@ CASES = [
 
 def replay(case, number, args):
     folder = Path(tempfile.mkdtemp(prefix=f"{case['name']}-{number}-", dir=args.work))
+    try: return case["name"], number, *session(case, folder, args)
+    finally:
+        if not args.keep: shutil.rmtree(folder)
+
+
+def session(case, folder, args):
+    """Run the case in `folder`; return what went wrong, or "", and the seconds it took."""
     (folder / "memory").mkdir()
     shutil.copytree(args.skills / case["skill"], folder / ".claude/skills" / Path(case["skill"]).name)
     case["setup"](folder)
@@ -143,15 +152,14 @@ def replay(case, number, args):
     try:
         out = subprocess.run(command, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT).stdout
     except subprocess.TimeoutExpired:
-        return case["name"], number, f"not run: no answer in {TIMEOUT} s", TIMEOUT
+        return f"not run: no answer in {TIMEOUT} s", TIMEOUT
     rows = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
     result = next((r for r in rows if r.get("type") == "result"), {})
     seen = "\n".join(json.dumps(r.get("message"), ensure_ascii=False) for r in rows if r.get("type") == "user")
     if result.get("subtype") == "success" and not result.get("is_error"): problem = case["check"](folder, result["result"], seen)
     else: problem = f"not run: {str(result.get('result') or result.get('subtype') or 'the session gave no result')[:200]}"
     if args.keep: (folder / "transcript.jsonl").write_text(out)
-    else: shutil.rmtree(folder)
-    return case["name"], number, problem, time.time() - started
+    return problem, time.time() - started
 
 
 def main():
