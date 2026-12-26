@@ -144,11 +144,9 @@ def mcp_names(path, how):
             return sorted(k for k in node) if isinstance(node, dict) else []
         except Exception:
             return sorted(set(n.strip('"') for n in re.findall(rf"""^\[{re.escape(key)}\.("[^"]+"|[\w-]+)(?:\.[^\]]+)?\]""", text, re.M)))  # [mcp_servers.x.env] belongs to x
-    if kind == "yaml":
-        block = re.search(rf"^{re.escape(key)}:[ \t]*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)+)", text + "\n", re.M)
-        first = block and re.search(r"^([ \t]+)[^\s#]", block[1], re.M)  # the first indent holds the servers; anything deeper is their settings
-        return sorted(set(re.findall(rf"""^{first[1]}["']?([\w.-]+)["']?:[ \t]*(?:#.*|\{{.*)?$""", block[1], re.M))) if first else []
-    return []
+    block = re.search(rf"^{re.escape(key)}:[ \t]*(?:#.*)?\n((?:(?:[ \t]+.*|#.*)?\n)+)", text + "\n", re.M)
+    first = block and re.search(r"^([ \t]+)[^\s#]", block[1], re.M)  # the first indent holds the servers; anything deeper is their settings
+    return sorted(set(re.findall(rf"""^{first[1]}["']?([\w.-]+)["']?:[ \t]*(?:#.*|\{{.*)?$""", block[1], re.M))) if first else []
 
 
 def project_servers(path):

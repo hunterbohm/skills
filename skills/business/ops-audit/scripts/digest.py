@@ -63,7 +63,6 @@ def text_of(content):
             t = b.get("type", "")
             if t in ("text", "input_text", "output_text") and b.get("text"): texts.append(b["text"])
             elif t in ("tool_use", "toolCall", "function_call", "tool_call") and b.get("name"): tools.append(b["name"])
-            elif t == "tool_result": continue
     return "\n".join(texts), tools
 
 
@@ -130,7 +129,7 @@ def turns_generic(rows):
         yield role, text, tools, r.get("timestamp") or r.get("ts") or r.get("time"), r.get("cwd")
 
 
-PARSERS = {"claude-code": turns_claude, "codex": turns_codex, "pi-agent": turns_pi, "oh-my-pi": turns_pi, "hermes": turns_generic}
+PARSERS = {"claude-code": turns_claude, "codex": turns_codex, "pi-agent": turns_pi, "oh-my-pi": turns_pi}
 
 
 def read_jsonl(path):
@@ -227,7 +226,6 @@ def self_test():
     fake_key = "sk-" + "live-" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234"  # built here: a whole one in a file trips the secret scanners of whoever installs this
     fake_aws = "wJalrXUtnFEMI" + "/K7MDENG/" + "bPxRfiCYEXAMPLEKEY"
     with tempfile.TemporaryDirectory() as tmp:
-        import json as _j
         fx = os.path.join(tmp, "fx"); shutil.copytree(fixtures, fx)
         for path in glob.glob(os.path.join(fx, "**", "*.jsonl"), recursive=True):
             with open(path, encoding="utf-8") as f: text = f.read()
@@ -244,13 +242,13 @@ def self_test():
                       f"I see '{pem}' in the log. Why?", "ran it 3 times in 2025"): assert redact(prose) == prose, redact(prose)
         assert redact("I sent 3 £500 invoices") == "I sent 3 <amount> invoices" and redact("we sold 40 €9 tickets") == "we sold 40 <amount> tickets"
         mail = os.path.join(tmp, "Drive-owner@example.com", "s"); os.makedirs(mail)
-        with open(os.path.join(mail, "a.jsonl"), "w") as f: f.write(_j.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n")
+        with open(os.path.join(mail, "a.jsonl"), "w") as f: f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n")
         run(os.path.dirname(mail), "claude-code", os.path.join(tmp, "mail-out"), 20, 10, 6000, 0)
         for path in glob.glob(os.path.join(tmp, "mail-out", "*")): assert "owner@" not in open(path, encoding="utf-8").read(), path
         pair = os.path.join(tmp, "pair", "s"); os.makedirs(pair)
         with open(os.path.join(pair, "a.jsonl"), "w") as f:
             for role, text in (("user", "QUESTION-ONE"), ("user", "QUESTION-TWO"), ("assistant", "REPLY-TO-TWO"), ("user", "QUESTION-THREE ring +44 20 7946 0958 about 1,250.00 GBP"), ("assistant", "REPLY-TO-THREE")):
-                f.write(_j.dumps({"type": role, "message": {"role": role, "content": text}}) + "\n")
+                f.write(json.dumps({"type": role, "message": {"role": role, "content": text}}) + "\n")
         run(os.path.join(tmp, "pair"), "claude-code", os.path.join(tmp, "pair-out"), 20, 10, 6000, 0)
         d = open(glob.glob(os.path.join(tmp, "pair-out", "*.md"))[0], encoding="utf-8").read()
         assert "OWNER : QUESTION-ONE\nOWNER : QUESTION-TWO\n  AGENT: REPLY-TO-TWO\nOWNER : QUESTION-THREE" in d.replace("OWNER  :", "OWNER :"), d
@@ -265,14 +263,14 @@ def self_test():
                 user("<bash-input>WORDS-THREE</bash-input>"), user("<bash-stdout>INJECTED</bash-stdout>"), user("<div> WORDS-FOUR is broken again"),
                 {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "WORDS-FIVE"}}, user("WORDS-FIVE"), user("<task-notification> WORDS-SIX is a tag I typed"),
                 agent("REPLY-A"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-B"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-C")]
-        with open(os.path.join(who, "a.jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in rows)
-        with open(os.path.join(who, "x", "subagents", "agent-1.jsonl"), "w") as f: f.write(_j.dumps(user("INJECTED task for a subagent")) + "\n")
+        with open(os.path.join(who, "a.jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in rows)
+        with open(os.path.join(who, "x", "subagents", "agent-1.jsonl"), "w") as f: f.write(json.dumps(user("INJECTED task for a subagent")) + "\n")
         run(os.path.join(tmp, "who"), "claude-code", os.path.join(tmp, "who-out"), 20, 10, 6000, 0)
         found = glob.glob(os.path.join(tmp, "who-out", "*.md")); d = open(found[0], encoding="utf-8").read()
         assert len(found) == 1 and "INJECTED" not in d and "turns: 7 owner" in d and d.count("WORDS-FIVE") == 2, d
         for line in ("OWNER : WORDS-ONE\n  AGENT: ANSWER-ONE\n  AGENT: ANSWER-AFTER-NOTICE", "OWNER : /audit WORDS-TWO", "OWNER : ! WORDS-THREE", "OWNER : <div> WORDS-FOUR", "  AGENT: REPLY-A\n  AGENT: REPLY-B\n  AGENT: REPLY-C"): assert line in d, (line, d)
         long_turn = os.path.join(tmp, "long-turn", "s"); os.makedirs(long_turn)
-        with open(os.path.join(long_turn, "a.jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in (user("w " * 9000), agent("x " * 9000), user("<task-notification>n</task-notification>"), agent("y " * 9000)))
+        with open(os.path.join(long_turn, "a.jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in (user("w " * 9000), agent("x " * 9000), user("<task-notification>n</task-notification>"), agent("y " * 9000)))
         run(os.path.join(tmp, "long-turn"), "claude-code", os.path.join(tmp, "long-turn-out"), 20, 10, 6000, 0)
         d = open(glob.glob(os.path.join(tmp, "long-turn-out", "*.md"))[0], encoding="utf-8").read(); assert "OWNER : w w" in d and "AGENT: x x" in d and "AGENT: y y" in d, "one long turn must fit the digest"
         codex_row = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
@@ -281,13 +279,13 @@ def self_test():
         assert [t[1] for t in turns_codex(map(codex_row, injected + kept)) if t[0] == "user"] == kept
         cx = os.path.join(tmp, "cx"); os.makedirs(cx)
         for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}})):
-            with open(os.path.join(cx, name + ".jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in ({"type": "session_meta", "payload": {"source": source}}, codex_row(f"asked by {name}")))
+            with open(os.path.join(cx, name + ".jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in ({"type": "session_meta", "payload": {"source": source}}, codex_row(f"asked by {name}")))
         assert [os.path.basename(f) for f in sample(cx, 20, 10, 0)[0]] == ["owner.jsonl"], "a Codex subagent session is not the owner's"
         # Harnesses that wrap each turn in a "message" row are read by the role inside it.
         assert [t[:3] for t in turns_generic([{"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}, {"type": "message", "message": {"role": "toolResult", "content": "x"}}])] == [("user", "hi", [])]
         long_root = os.path.join(tmp, "long"); deep = os.path.join(long_root, "-Users-owner-Library-CloudStorage-GoogleDrive-owner-example-com-My-Drive-clients-acme-corporation-operations-platform-billing"); os.makedirs(deep)
         for n in range(3):
-            with open(os.path.join(deep, f"{n}.jsonl"), "w") as f: f.write(_j.dumps({"type": "user", "message": {"role": "user", "content": f"MARKER number {n}"}}) + "\n")
+            with open(os.path.join(deep, f"{n}.jsonl"), "w") as f: f.write(json.dumps({"type": "user", "message": {"role": "user", "content": f"MARKER number {n}"}}) + "\n")
         run(long_root, "claude-code", os.path.join(tmp, "long-out"), 20, 10, 6000, 0)
         assert len(glob.glob(os.path.join(tmp, "long-out", "*.md"))) == 3, "long project names must not collide"
         empty = os.path.join(tmp, "empty"); os.makedirs(empty); open(os.path.join(empty, "x.json"), "w").write("{}")
@@ -295,11 +293,11 @@ def self_test():
         except SystemExit as e: assert "reads JSONL only" in str(e), e
         grok = os.path.join(tmp, "grok", "cwd", "sess"); os.makedirs(grok)
         for n in ("chat_history.jsonl", "events.jsonl", "updates.jsonl"):
-            with open(os.path.join(grok, n), "w") as f: f.write(_j.dumps({"role": "user", "content": f"from {n}"}) + "\n")
+            with open(os.path.join(grok, n), "w") as f: f.write(json.dumps({"role": "user", "content": f"from {n}"}) + "\n")
         run(os.path.join(tmp, "grok"), "grok-build", os.path.join(tmp, "grok-out"), 20, 10, 6000, 0)
         assert len(glob.glob(os.path.join(tmp, "grok-out", "*.md"))) == 1, "grok-build digests chat_history only"
         bracket = os.path.join(tmp, "Client [Acme]", "sessions"); os.makedirs(bracket)
-        with open(os.path.join(bracket, "b.jsonl"), "w") as f: f.write(_j.dumps({"type": "user", "message": {"role": "user", "content": "bracket ok"}}) + "\n")
+        with open(os.path.join(bracket, "b.jsonl"), "w") as f: f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "bracket ok"}}) + "\n")
         run(bracket, "claude-code", os.path.join(tmp, "bracket-out"), 20, 10, 6000, 0)
         assert glob.glob(os.path.join(tmp, "bracket-out", "*.md")), "bracketed root must digest"
         for harness, sub in (("claude-code", "claude-projects"), ("codex", "codex-sessions"), ("pi-agent", "pi-agent-sessions")):

@@ -46,10 +46,9 @@ class Validation:
             self.errors.append(message)
 
 
-def parse_frontmatter(path: pathlib.Path, check: Validation) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"\A---\n(.*?)\n---\n", text, re.DOTALL)
-    check.require(match is not None, f"{path}: missing YAML frontmatter")
+def frontmatter(path: pathlib.Path) -> dict[str, str]:
+    """The `key: value` lines above a SKILL.md, or nothing when it has none. The catalog reads the same ones."""
+    match = re.match(r"\A---\n(.*?)\n---\n", path.read_text(encoding="utf-8"), re.DOTALL)
     if not match:
         return {}
     values: dict[str, str] = {}
@@ -135,30 +134,30 @@ def validate_skill(skill: pathlib.Path, check: Validation) -> None:
     skill_md = skill / "SKILL.md"
     if not skill_md.is_file():
         return
-    frontmatter = parse_frontmatter(skill_md, check)
+    values = frontmatter(skill_md)
+    check.require(bool(values), f"{skill_md}: missing YAML frontmatter")
     check.require(
-        set(frontmatter) == {"name", "description"}
+        set(values) == {"name", "description"}
         or (
             skill.name == "ops-audit"
-            and set(frontmatter) == {"name", "description", "disable-model-invocation"}
+            and set(values) == {"name", "description", "disable-model-invocation"}
         ),
         f"{skill.name}: frontmatter must contain only name and description (ops-audit also requires disable-model-invocation)",
     )
-    check.require(frontmatter.get("name") == skill.name, f"{skill.name}: frontmatter name mismatch")
-    check.require(bool(frontmatter.get("description")), f"{skill.name}: empty description")
+    check.require(values.get("name") == skill.name, f"{skill.name}: frontmatter name mismatch")
+    check.require(bool(values.get("description")), f"{skill.name}: empty description")
     if skill.name == "ops-audit":
-        check.require(frontmatter.get("disable-model-invocation") == "true", "ops-audit: must set disable-model-invocation: true")
+        check.require(values.get("disable-model-invocation") == "true", "ops-audit: must set disable-model-invocation: true")
 
     for path in skill.rglob("*"):
         check.require(not path.is_symlink(), f"{skill.name}: symlink is not allowed: {path}")
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
         text = path.read_text(encoding="utf-8")
-        check.require("/Users/" not in text, f"{path}: leaks an absolute workstation path")
-
-    skill_text = skill_md.read_text(encoding="utf-8")
-    for reference in re.findall(r"`((?:references|scripts|assets)/[^`]+)`", skill_text):
-        check.require((skill / reference).exists(), f"{skill.name}: missing referenced path {reference}")
+        check.require(not re.search(r"/(Users|home)/\w", text), f"{path}: leaks an absolute workstation path")
+        if path.suffix.lower() == ".md":  # every page, not only SKILL.md: an agent follows a path wherever it reads it
+            for reference in re.findall(r"(?:`|<[^>`]+>/)((?:references|scripts|assets|fixtures|evals)/[^`\s\"']+)", text):
+                check.require((skill / reference).exists(), f"{path}: missing referenced path {reference}")
 
     validate_openai_yaml(skill, check)
     validate_evals(skill, check)
@@ -188,8 +187,7 @@ def main() -> None:
             f"{relative}: skill must live at skills/<category>/<name>",
         )
         validate_skill(skill, check)
-        values = parse_frontmatter(skill / "SKILL.md", check)
-        name = values.get("name")
+        name = frontmatter(skill / "SKILL.md").get("name")
         if name in names:
             check.require(
                 False,

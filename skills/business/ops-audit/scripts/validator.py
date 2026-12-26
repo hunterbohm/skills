@@ -3,7 +3,6 @@ The adjacent JSON schema files describe this same public contract.
 """
 from __future__ import annotations
 
-import json
 import re
 from numbers import Real
 
@@ -169,13 +168,10 @@ def validate_roadmap(roadmap):
         return roadmap
     if not roadmap["cards"]: fail("complete roadmap needs cards")
     if roadmap["stopping_point"] is not None: fail("complete roadmap stopping_point must be null")
-    if roadmap["first_move"] is not None and roadmap["first_move"] not in ids: fail("first_move must name a card")
     automation = roadmap["first_automation"]
     if automation is None:
         string(roadmap["first_automation_reason"], "first_automation_reason")
     else:
-        if automation not in ids: fail("first_automation must name a card or null")
-        if next(card for card in roadmap["cards"] if card["id"] == automation)["verdict"] != "automate with an agent": fail("first_automation must reference automate-with-agent")
         if roadmap["first_automation_reason"] not in ("", None): fail("first_automation_reason must be empty when automation exists")
     if roadmap["plan"] is None: fail("complete roadmap needs a plan")
     validate_plan(roadmap["plan"], roadmap["cards"], roadmap["first_move"], automation)
@@ -254,7 +250,3 @@ def step_statuses(roadmap, state):
             eligible = kind != "hold"
         result[step["card"]] = (kind, status, eligible)
     return result
-
-
-def load_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))

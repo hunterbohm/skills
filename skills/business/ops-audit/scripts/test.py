@@ -117,6 +117,8 @@ def main():
         for step in kept['plan']['steps']: step['lane'] = 'parallel'
         result = plan(d, kept); assert result.returncode == 0 and 'In order' not in result.stdout and result.stdout.count('[On hold]') == len(kept['cards']), result
         rejected(changed(kept, 'first_move', value=kept['cards'][0]['id']), 'a hold is not a first move', 'a plan of holds has no first_move')
+        for key, base, reason in (('first_move', kept, 'a plan of holds has no first_move'), ('first_move', FIXTURE, 'must be first_move'), ('first_automation', FIXTURE, 'must be the first automation step'), ('first_automation', kept, 'names a card that is not an automation step')):
+            rejected(changed(changed(base, key, value='ghost'), 'first_automation_reason', value=None if key == 'first_automation' else base['first_automation_reason']), f'{key} names a real step', reason)
         rejected(changed(FIXTURE, 'first_move', value=None), 'a plan in order starts with first_move', 'the first main-lane step must be first_move')
         manual = copy.deepcopy(FIXTURE); manual['cards'][1]['verdict'] = 'leverage move'; manual['cards'][1]['intervention'] = 'leverage move'
         manual['first_automation'] = None; manual['first_automation_reason'] = 'No safe automation has evidence yet.'
