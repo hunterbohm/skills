@@ -111,6 +111,13 @@ def main():
         bad = copy.deepcopy(FIXTURE)
         for step in bad['plan']['steps']: step['lane'] = 'parallel'
         rejected(bad, 'a plan needs a main lane', 'at least one main-lane step')
+        # Everything may stay by hand: a plan of holds alone has no order and no first move.
+        kept = copy.deepcopy(FIXTURE); kept.update(first_move=None, first_automation=None, first_automation_reason='The owner keeps all of it.')
+        for card in kept['cards']: card['verdict'] = 'keep human'
+        for step in kept['plan']['steps']: step['lane'] = 'parallel'
+        result = plan(d, kept); assert result.returncode == 0 and 'In order' not in result.stdout and result.stdout.count('[On hold]') == len(kept['cards']), result
+        rejected(changed(kept, 'first_move', value=kept['cards'][0]['id']), 'a hold is not a first move', 'a plan of holds has no first_move')
+        rejected(changed(FIXTURE, 'first_move', value=None), 'a plan in order starts with first_move', 'the first main-lane step must be first_move')
         manual = copy.deepcopy(FIXTURE); manual['cards'][1]['verdict'] = 'leverage move'; manual['cards'][1]['intervention'] = 'leverage move'
         manual['first_automation'] = None; manual['first_automation_reason'] = 'No safe automation has evidence yet.'
         result = plan(d, manual); assert result.returncode == 0 and 'No safe automation has evidence yet.' in result.stdout
@@ -127,7 +134,7 @@ def main():
         bad = copy.deepcopy(FIXTURE); bad['roadmap_id'] = 'id with spaces'; rejected(bad, 'identifier', 'roadmap_id must contain only')
 
         # An incomplete audit prints the stopping point and carries no plan.
-        partial = copy.deepcopy(FIXTURE); partial.update({'incomplete': True, 'stopping_point': 'consent interview', 'cards': [], 'plan': None, 'first_move': None, 'first_automation': None, 'first_automation_reason': None})
+        partial = copy.deepcopy(FIXTURE); partial.update({'business': 'unknown', 'incomplete': True, 'stopping_point': 'consent interview', 'cards': [], 'plan': None, 'first_move': None, 'first_automation': None, 'first_automation_reason': None})
         pstate = copy.deepcopy(STATE); pstate.update({'incomplete': True, 'stopped_at': 'consent interview'})
         result = plan(d, partial, pstate); assert result.returncode == 0 and 'consent interview' in result.stdout and '1. ' not in result.stdout
         partial['plan'] = FIXTURE['plan']; rejected(partial, 'incomplete roadmap cannot carry a plan', 'incomplete roadmap cannot carry a plan', pstate)

@@ -15,7 +15,7 @@
     "exclusions": {"type": "array", "items": {"type": "object", "required": ["category", "declared_root_or_account"], "properties": {"category": {"type": "string", "minLength": 1}, "declared_root_or_account": {"type": "string", "minLength": 1}}}},
     "cards": {"type": "array", "items": {"$ref": "#/$defs/card"}},
     "plan": {
-      "description": "Null while the audit is incomplete. Every card appears in exactly one step. The first main-lane step is first_move. The first automation step is first_automation.",
+      "description": "Null while the audit is incomplete. Every card appears in exactly one step. The first main-lane step is first_move; when every card is a hold there is none and first_move is null. The first automation step is first_automation.",
       "oneOf": [{"type": "null"}, {"$ref": "#/$defs/plan"}]
     },
     "focus": {"description": "Null for a whole-operation audit; otherwise the owner's words for the area this audit covers, as in \"email triage\".", "type": ["string", "null"]},
