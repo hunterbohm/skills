@@ -183,6 +183,11 @@ def main():
             rejected(FIXTURE, reason, reason, changed(STATE, *path, value=value))
         old = copy.deepcopy(rev); old['owner_approval'] = {'roadmap_id': FIXTURE['roadmap_id'], 'roadmap_revision': 1, 'approved_by': 'Owner', 'approved_at': '2026-08-31'}
         rejected(old, 'an approval binds one revision', 'must bind current roadmap identity and revision', rstate)
+        # The two files may not tell different stories.
+        rejected(FIXTURE, 'one file incomplete', 'disagree on whether the audit is incomplete', changed(STATE, 'incomplete', value=True))
+        signed = {'roadmap_id': FIXTURE['roadmap_id'], 'roadmap_revision': FIXTURE['revision'], 'approved_by': 'Owner', 'approved_at': '2026-08-31'}
+        rejected(changed(FIXTURE, 'owner_approval', value=signed), 'one file approved', 'carry different approvals')
+        rejected(rev, 'one change entry per revision', 'exactly one entry per revision', changed(rstate, 'changes', value=rstate['changes'] * 2))
         check_rejected(d)
 
         # No step moves on an unapproved plan; steps move forward only, in plan order, on the owner's recorded words.

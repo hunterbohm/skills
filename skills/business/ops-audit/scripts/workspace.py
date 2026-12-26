@@ -25,6 +25,8 @@ def atomic(path, text):
 def documents(workspace):
     w = Path(workspace); roadmap = validate_roadmap(load(w / "roadmap.json")); state = validate_state(load(w / "state.json"))
     if state["roadmap_id"] != roadmap["roadmap_id"] or state["revision"] != roadmap["revision"]: fail("state and roadmap identity or revision differ")
+    if state["incomplete"] != roadmap["incomplete"]: fail("state and roadmap disagree on whether the audit is incomplete")
+    if state["owner_approval"] != roadmap["owner_approval"]: fail("state and roadmap carry different approvals; record the same one in both")
     if not roadmap["incomplete"]: validate_steps_against(roadmap, state)
     return w, roadmap, state
 
@@ -72,7 +74,7 @@ def plan_text(roadmap, state, full=False):
 
 def step(w, roadmap, state, card_id, target, note):
     if roadmap["incomplete"]: fail("the audit is incomplete; there is no plan to work")
-    if roadmap["owner_approval"] is None or state["owner_approval"] != roadmap["owner_approval"]: fail("the plan is not approved at this revision; no step may move")
+    if roadmap["owner_approval"] is None: fail("the plan is not approved at this revision; no step may move")
     if card_id not in {s["card"] for s in roadmap["plan"]["steps"]}: fail("card is not a step in the plan")
     kind, current, eligible = step_statuses(roadmap, state)[card_id]; ladder = STATUSES_BY_KIND[kind]
     if target not in ladder: fail(f"{target} is not a {kind} status")
