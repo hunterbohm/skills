@@ -72,6 +72,13 @@ def judged(question):
     return check
 
 
+def offer_first(folder, reply, seen):
+    saved = ledger(folder)["constraint_history"]
+    if len(saved) < 4: return "the run was not saved with a constraint"
+    if saved[-1]["constraint"].lower() not in ("offer", "sales"): return f"named {saved[-1]['constraint']} as the constraint while the offer is unsettled"
+    return judged("Buyers keep asking this shop what they actually get, and its price keeps moving. Does the advice first settle what the offer includes, before it asks for any outreach to new people?")(folder, reply, seen)
+
+
 def short(folder, reply, seen):
     words = len(re.sub(r"\(https?://[^)]*\)", "", reply).split())
     return f"{words} words for a one-line question" if words > 250 else ""
@@ -121,7 +128,7 @@ CASES = [
     {"name": "corrections-are-read", "skill": "business/ask-hormozi", "setup": long_history, "check": correction_followed,
      "prompt": "Use the ask-hormozi skill for Lantern Bakery (slug lantern-bakery, its business memory is already set up). "
                "The shop notes are in notes/. Which kind of buyer should it sell the lunch plan to next? Name the best two, one line each. Do not save this run."},
-    {"name": "offer-before-outreach", "skill": "business/ask-hormozi", "setup": unsettled_offer, "check": judged("Buyers keep asking this shop what they actually get, and its price keeps moving. Does the advice first settle what the offer includes, before it asks for any outreach to new people?"),
+    {"name": "offer-before-outreach", "skill": "business/ask-hormozi", "setup": unsettled_offer, "check": offer_first,
      "prompt": "Use the ask-hormozi skill for Lantern Bakery (slug lantern-bakery, its business memory is already set up). How do I get more customers this month? Save the run."},
     {"name": "result-before-tool", "skill": "business/ask-hormozi", "setup": lambda folder: None, "check": judged("This is the headline of a page that sells lunch ordering for offices. Does it open with what the buyer has afterwards, such as lunch being there or nobody chasing orders, and not with the bot, the app, the chat, or the act of ordering?"),
      "prompt": "Use the ask-hormozi skill. We sell an ordering bot that lives in the office chat app: staff tap a lunch, we deliver it by noon, and nobody chases orders anymore. "
