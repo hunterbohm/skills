@@ -90,6 +90,15 @@ def write_json(path: pathlib.Path, payload: dict) -> None:
     tmp.replace(path)
 
 
+def save(slug: str, data: dict) -> pathlib.Path:
+    """Write the ledger, then read the file back, so "saved" in the output is a fact and needs no second call."""
+    path = ledger_path(slug)
+    write_json(path, data)
+    if load(slug) != data:
+        die(f"{path} does not hold what was just written. Open it and check before you say anything was saved.")
+    return path
+
+
 def die(msg: str, code: int = 2):
     print(f"ledger: {msg}", file=sys.stderr)
     raise SystemExit(code)
@@ -294,8 +303,8 @@ def cmd_append(args) -> None:
     if args.correction:
         data["corrections"].append({"date": today(), "rule": args.correction})
     data["runs"].append({"date": today(), "branch": args.branch, "summary": args.summary})
-    write_json(ledger_path(args.slug), data)
-    print(f"appended run to {ledger_path(args.slug)}\nsaved, compare every price with what you meant:")
+    path = save(args.slug, data)
+    print(f"appended run {len(data['runs'])} to {path}\nsaved, read back and valid. Compare every price with what you meant:")
     for name in ("summary", "constraint", "evidence", "action", "framework", "correction", "fit"):
         if getattr(args, name):
             print(f"  {name}: {getattr(args, name)}")
@@ -312,8 +321,8 @@ def cmd_resolve(args) -> None:
     presc = data["prescriptions"][args.index]
     presc["status"] = args.status
     presc["result"] = args.result
-    write_json(ledger_path(args.slug), data)
-    print(f"prescription {args.index} -> {args.status}\nsaved, compare every price with what you meant:\n  result: {args.result}")
+    save(args.slug, data)
+    print(f"prescription {args.index} -> {args.status}\nsaved, read back and valid. Compare every price with what you meant:\n  result: {args.result}")
 
 
 def cmd_validate(args) -> None:
