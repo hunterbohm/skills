@@ -7,23 +7,12 @@ import argparse
 import pathlib
 import re
 
+from validate import frontmatter
+
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 SKILLS_ROOT = REPO_ROOT / "skills"
 CATALOG = REPO_ROOT / "docs" / "catalog.md"
-
-
-def frontmatter(path: pathlib.Path) -> dict[str, str]:
-    text = path.read_text(encoding="utf-8")
-    match = re.match(r"\A---\n(.*?)\n---\n", text, re.DOTALL)
-    if not match:
-        raise SystemExit(f"missing frontmatter: {path}")
-    values: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        key, separator, value = line.partition(":")
-        if separator:
-            values[key.strip()] = value.strip().strip('"')
-    return values
 
 
 def display_name(skill: pathlib.Path, fallback: str) -> str:
@@ -37,17 +26,6 @@ def display_name(skill: pathlib.Path, fallback: str) -> str:
         if match:
             return match.group(1)
     return fallback.replace("-", " ").title()
-
-
-def compatibility(skill: pathlib.Path) -> tuple[str, str]:
-    text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    match = re.search(r"^## Compatibility\n\n([^\n]+)", text, re.MULTILINE)
-    if match:
-        summary = match.group(1).strip()
-        if summary.startswith("Codex App only"):
-            return "Codex App only", " --agent codex"
-        return summary, ""
-    return "Agent Skills-compatible clients", ""
 
 
 def render() -> str:
@@ -73,7 +51,6 @@ def render() -> str:
             values = frontmatter(skill / "SKILL.md")
             name = values["name"]
             title = display_name(skill, name)
-            support, agent_flag = compatibility(skill)
             path = skill.relative_to(REPO_ROOT).as_posix()
             lines.extend(
                 [
@@ -81,10 +58,10 @@ def render() -> str:
                     "",
                     values["description"],
                     "",
-                    f"**Compatibility:** {support}",
+                    "**Compatibility:** Agent Skills-compatible clients",
                     "",
                     "```bash",
-                    f"npx skills@latest add hunterbohm/skills --skill {name}{agent_flag} --global",
+                    f"npx skills@latest add hunterbohm/skills --skill {name} --global",
                     "```",
                     "",
                 ]

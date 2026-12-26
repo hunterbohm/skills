@@ -56,8 +56,7 @@ def inventory(home):
     for name, roots, pattern, fmt in KNOWN:
         for root_glob in roots:
             for root in glob.glob(glob.escape(home) + root_glob[1:]):
-                if not os.path.isdir(root) and not os.path.isfile(root): continue
-                stat = scan_root(root, pattern) if os.path.isdir(root) else scan_root(os.path.dirname(root), os.path.basename(root))
+                stat = scan_root(root, pattern)
                 if stat:
                     found.append({"harness": name, "root": root, "format": fmt, **stat})
                     if os.path.realpath(root) != home_real: claimed.add(os.path.realpath(root))  # a store rooted at home must not claim the whole home
