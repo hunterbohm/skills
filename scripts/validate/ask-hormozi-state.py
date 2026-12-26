@@ -74,9 +74,11 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
         assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
         run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--action', 'y', '--framework', damaged, ok=False)
     assert prices.read_bytes() == before
+    prices.chmod(0o600)
     text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nModel: price = $4,500/month\n"
     saved = run('append', 'prices', '--branch', 'advise', '--stdin', stdin=text)
     assert 'saved, read back and valid' in saved.stdout and "They can't sell at $4,500/month" in saved.stdout and 'price = $4,500/month' in saved.stdout, saved.stdout
+    assert prices.stat().st_mode & 0o777 == 0o600, 'a save must not open a private ledger to other users'
     ledger = json.loads(prices.read_text())
     assert ledger['model']['price'] == '$4,500/month' and ledger['prescriptions'][0]['action'] == 'Start at $2,500, note: then $4,500'
     for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
