@@ -107,6 +107,7 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     (base / 'odd/ask-hormozi/config.json').write_text('[]')
     assert run('root', overrides={'XDG_CONFIG_HOME': str(base / 'odd')}, ok=False).returncode == 2
     # A named folder that is missing may be an unmounted drive: say so, create nothing, leave the recorded root alone.
-    missing = run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'drive')}, ok=False)
-    assert missing.returncode == 3 and 'root --set' not in missing.stderr and not (base / 'drive').exists(), missing.stderr
+    for folder in ('drive', 'drive/ledgers'):  # with its parent there, and without
+        missing = run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / folder)}, ok=False)
+        assert missing.returncode == 3 and 'root --set' not in missing.stderr and not (base / 'drive').exists(), missing.stderr
 print('Ask Hormozi external-state tests passed: replacement, context/history preservation, unsafe roots, config, symlinks, prices and long histories')
