@@ -268,6 +268,13 @@ def main():
             rem = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
             assert rem.returncode == 0, f'{script} --host gives ssh no keepalive'
 
+        # sshd runs a command without a login: a CLI that only the profile puts on PATH must still be listed.
+        away = d / 'away'; away.mkdir(); bare = quiet_bin(d / 'bare'); (bare / 'python3').symlink_to(sys.executable); brew = d / 'brew'; brew.mkdir(); stub(brew, 'composio', 'exit 0')
+        (away / '.profile').write_text(f'PATH="{brew}:{bare}"\necho "[1] Welcome"\n')
+        stub(fake, 'ssh', f'while [ "$1" = -o ]; do shift 2; done; shift\nexec env -i HOME="{away}" SHELL=/bin/sh PATH="{bare}" /bin/sh -c "$*"')
+        rem = subprocess.run([sys.executable, str(ROOT / 'scripts/connections.py'), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
+        assert 'composio     signed in' in rem.stdout, rem.stdout + rem.stderr
+
         # The connections inventory names connector CLIs, MCP servers per harness, and secret stores, by name and sign-in state only.
         chome = d / 'chome'; (chome / '.codex').mkdir(parents=True); (chome / '.config/opencode').mkdir(parents=True)
         (chome / '.claude.json').write_text(json.dumps({'mcpServers': {'gmail': {'command': 'x', 'env': {'TOKEN': 'sekrit-value-123'}}}}))
