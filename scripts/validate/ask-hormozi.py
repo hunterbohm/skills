@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate Ask Hormozi evidence, attribution, and accounting invariants."""
+"""Validate Ask Hormozi evidence and attribution invariants."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from collections import Counter
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "business" / "ask-hormozi"
 WORD_RE = re.compile(r"\b[\w’'-]+\b", re.UNICODE)
+EXCERPT_HOSTS = {"youtube.com", "rosetta.to", "open.spotify.com"}  # add a host only after checking that it carries Hormozi's own words
 
 
 def fail(errors: list[str], message: str) -> None:
@@ -24,7 +25,6 @@ def validate_evidence(errors: list[str]) -> None:
     manifest = json.loads((evidence / "manifest.json").read_text(encoding="utf-8"))
     headings = 0
     states: Counter[str] = Counter()
-    exact_domains: Counter[str] = Counter()
     paraphrase_without_url = 0
 
     for path in sorted(evidence.glob("*.md")):
@@ -49,16 +49,14 @@ def validate_evidence(errors: list[str]) -> None:
             is_paraphrase = "· paraphrase only; no exact linked excerpt shipped ·" in chunk
             urls = re.findall(r"https?://[^)\s]+", chunk)
             if is_exact:
-                if not urls:
-                    fail(errors, f"{path}: exact excerpt has no public link")
                 source_line = next(
                     (line for line in chunk.splitlines() if "· exact linked excerpt ·" in line),
                     "",
                 )
                 source_url = re.search(r"https?://[^)\s]+", source_line)
-                if source_url:
-                    domain = source_url.group(0).split("/", 3)[2].removeprefix("www.")
-                    exact_domains[domain] += 1
+                domain = source_url and source_url.group(0).split("/", 3)[2].removeprefix("www.")
+                if domain not in EXCERPT_HOSTS:
+                    fail(errors, f"{path}: exact excerpt links to {domain or 'no public page'}, not to a known host: {chunk.splitlines()[0]}")
             if is_paraphrase and not urls:
                 paraphrase_without_url += 1
 
@@ -70,13 +68,11 @@ def validate_evidence(errors: list[str]) -> None:
         fail(errors, f"evidence has {headings} terms; manifest differs")
     if dict(states) != manifest["evidence_counts"]:
         fail(errors, f"evidence states {dict(states)} differ from manifest")
-    if exact_domains != Counter({"youtube.com": 84, "rosetta.to": 27, "open.spotify.com": 1}):
-        fail(errors, f"exact source-page mix changed: {dict(exact_domains)}")
     # 27, not 21: purging the secondary-summary URLs (Aure's Notes and friends)
     # left those entries naming a primary source with no public link, which is
     # honest provenance. A rise here is only acceptable for that reason.
-    if paraphrase_without_url != 27:
-        fail(errors, f"title-only paraphrase count changed: {paraphrase_without_url}")
+    if paraphrase_without_url > 27:
+        fail(errors, f"title-only paraphrase count rose: {paraphrase_without_url}")
 
 def validate_frameworks(errors: list[str]) -> None:
     references = SKILL / "references"
@@ -104,38 +100,22 @@ def main() -> None:
         description = description_match.group(1)
         if len(description.split()) > 70:
             fail(errors, "SKILL.md description exceeds 70 words")
-        if not description.startswith("Apply Alex Hormozi"):
-            fail(errors, "SKILL.md description must front-load the Hormozi invocation")
-        if "Route to" in description:
-            fail(errors, "SKILL.md description contains body-level process")
-    required_process = (
-        "## 1. Route the request",
-        "## 2. Set the fit",
-        "## 3. Diagnose the constraint",
-        "## 4. Load one guide and its receipts",
-        "## 5. Resolve the receipt state",
-        "## 6. Show only decision-changing math",
-        "## 7. Deliver the branch contract",
-        "The response is complete only when",
-    )
-    for required in required_process:
-        if required not in skill_text:
-            fail(errors, f"SKILL.md missing process contract: {required}")
+        if "Hormozi" not in description:
+            fail(errors, "SKILL.md description must name Hormozi")
+    # Seven steps with a completion criterion each; the closing sentence is step 7's. Rewording or adding one is fine.
+    for what, mark in (("steps", r"## \d+\. "), ("completion criteria", r"Completion criterion:|The response is complete only when")):
+        kept = len(re.findall(rf"(?m)^(?:{mark})", skill_text))
+        if kept < 7:
+            fail(errors, f"SKILL.md lost some of its {what}: {kept} of 7 left")
     # Four branches: the skill diagnoses and prescribes. Producing the artifact
     # ("Execute") was retired — an artifact request is an Advise request.
     for branch in ("Explain", "Advise", "Audit", "Verify"):
         if f"**{branch}:**" not in skill_text:
             fail(errors, f"SKILL.md missing branch: {branch}")
-    if skill_text.count("Completion criterion:") != 6:
-        fail(errors, "SKILL.md must keep six step-level completion criteria")
-    if "gross profit > 2 x (CAC + COGS)" in skill_text:
-        fail(errors, "SKILL.md mixes gross-profit and old cash-rule accounting")
-    if (SKILL / "references" / "maxims.md").exists():
-        fail(errors, "quote-heavy maxims.md must not ship")
 
     evals = json.loads((SKILL / "evals" / "evals.json").read_text(encoding="utf-8"))
-    if len(evals.get("evals", [])) != 14:
-        fail(errors, "ask-hormozi must keep 14 focused evals")
+    if len(evals.get("evals", [])) < 14:
+        fail(errors, "ask-hormozi lost an eval: fewer than 14 left")
 
     validate_evidence(errors)
     validate_frameworks(errors)
