@@ -31,6 +31,12 @@ CONSTRAINTS = ("leads", "sales", "delivery", "profit", "offer", "focus")
 STATUSES = ("open", "tried", "done", "dropped")
 FIT = ("direct", "translate", "override")
 
+# What a shell leaves of "$4,500/month", "$2.5k" or "$100/mo" in double quotes: ",500/month", ".5k", "00/mo".
+SHELL_ATE_PRICE = re.compile(r"(?:^|(?<!\d)[\s(\[=~])(?:,\d{3}(?!\d)|\.\d+[kKmM]\b|0{1,3}/)")
+FIELDS = {"branch", "summary", "constraint", "evidence", "action", "framework", "fit", "model", "correction", "index", "status", "result"}
+HISTORY = ("constraint_history", "prescriptions", "runs")
+RECENT = 3
+
 SCHEMA_KEYS = {
     "business", "fit", "model", "constraint_history",
     "prescriptions", "corrections", "runs",
@@ -68,9 +74,12 @@ def read_config() -> dict:
     if not p.is_file():
         return {}
     try:
-        return json.loads(p.read_text(encoding="utf-8"))
+        config = json.loads(p.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         die(f"config at {p} is not valid JSON: {exc}")
+    if not isinstance(config, dict):
+        die(f"config at {p} must be a JSON object")
+    return config
 
 
 def write_json(path: pathlib.Path, payload: dict) -> None:
@@ -96,11 +105,42 @@ def resolve_root(require_exists: bool = True) -> pathlib.Path:
         die("no advisory root recorded. Ask the owner where ledgers should live, "
             "then run: ledger.py root --set <path>", 3)
     root = external_state_path(pathlib.Path(raw))
+    if require_exists and not root.is_dir() and os.environ.get("ASK_HORMOZI_ADVISORY_ROOT"):
+        die(f"the folder in $ASK_HORMOZI_ADVISORY_ROOT does not exist: {root}\n"
+            "        If it is new, create it and run this again. If it should already hold history, "
+            "it moved or its drive is not mounted: ask the owner, never start an empty one.", 3)
     if require_exists and not root.is_dir():
         die(f"recorded advisory root does not exist: {root}\n"
             "        Ask the owner again, then re-record it with root --set "
             "(do not silently start a fresh ledger elsewhere).", 3)
     return root
+
+
+def fields_from_stdin(argv: list[str]) -> list[str]:
+    """Replace --stdin with one option per "name: value" line, so no shell ever reads the text.
+
+    A line that starts with no field name continues the line above it.
+    """
+    if "--stdin" not in argv:
+        return argv
+    options: list[str] = []
+    for line in sys.stdin.read().splitlines():
+        field = re.match(r"([a-z]+): *(.*)", line)
+        if field and field[1] in FIELDS:
+            options.append(f"--{field[1]}={field[2]}")
+        elif line.strip():
+            if not options:
+                die('--stdin expects "name: value" lines, such as "summary: one line"')
+            options[-1] += " " + line.strip()
+    return [arg for arg in argv if arg != "--stdin"] + options
+
+
+def check_prices(args) -> None:
+    texts = [args.summary, args.evidence, args.action, args.framework, args.correction, *(args.model or [])] if args.cmd == "append" else [args.result]
+    damaged = [text for text in texts if text and SHELL_ATE_PRICE.search(text)]
+    if damaged and not args.as_written:
+        die("a price looks cut off by the shell, nothing was saved:\n          " + "\n          ".join(damaged) +
+            "\n        Send the text with --stdin and a quoted heredoc (<<'EOF'), or pass --as-written if it is right.")
 
 
 def ledger_path(slug: str) -> pathlib.Path:
@@ -133,7 +173,7 @@ def validate(data: dict, where: pathlib.Path) -> None:
     if not isinstance(data["model"], dict):
         die(f"{where}: 'model' must be an object")
     for i, presc in enumerate(data["prescriptions"]):
-        if presc.get("status") not in STATUSES:
+        if not isinstance(presc, dict) or presc.get("status") not in STATUSES:
             die(f"{where}: prescriptions[{i}].status must be one of {'|'.join(STATUSES)}")
 
 
@@ -183,16 +223,44 @@ def cmd_init(args) -> None:
     print(f"created {p}")
 
 
+def print_brief(slug, data) -> None:
+    # What must shape the answer comes first, one record per line: a reader that stops early still sees the corrections.
+    view = {key: data[key] for key in ("business", "fit", "corrections", "model", "_open_prescriptions")}
+    constraints = [c["constraint"] for c in data["constraint_history"] if isinstance(c, dict) and isinstance(c.get("constraint"), str)]
+    view["_constraint_counts"] = {c: constraints.count(c) for c in dict.fromkeys(constraints)}
+    older = {key: len(data[key]) - RECENT for key in HISTORY if len(data[key]) > RECENT}
+    if older:
+        view["_older"] = ", ".join(f"{n} {key}" for key, n in older.items()) + f" not shown; open {slug} --all prints everything"
+    view.update({key: data[key][-RECENT:] for key in HISTORY})
+    view.update({key: value for key, value in data.items() if key not in view})
+
+    def lines(value) -> str:
+        one = lambda v: json.dumps(v, ensure_ascii=False)
+        if isinstance(value, list) and value:
+            return "[\n" + ",\n".join("    " + one(v) for v in value) + "\n  ]"
+        if isinstance(value, dict) and value:
+            return "{\n" + ",\n".join(f"    {one(k)}: {one(v)}" for k, v in value.items()) + "\n  }"
+        return one(value)
+    print("{\n" + ",\n".join(f"  {json.dumps(key)}: {lines(value)}" for key, value in view.items()) + "\n}")
+
+
 def cmd_open(args) -> None:
     data = load(args.slug)
     data["_open_prescriptions"] = [
         dict(p, index=i) for i, p in enumerate(data["prescriptions"])
         if p.get("status") in ("open", "tried")
     ]
+    if not args.all:
+        return print_brief(args.slug, data)
     print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def cmd_append(args) -> None:
+    if args.evidence and not args.constraint:
+        die("--evidence is saved with a constraint; add --constraint")
+    if args.framework and not args.action:
+        die("--framework is saved with an action; add --action")
+    check_prices(args)
     data = load(args.slug)
     unresolved = [i for i, p in enumerate(data["prescriptions"])
                   if p.get("status") == "open"]
@@ -220,26 +288,36 @@ def cmd_append(args) -> None:
         data["corrections"].append({"date": today(), "rule": args.correction})
     data["runs"].append({"date": today(), "branch": args.branch, "summary": args.summary})
     write_json(ledger_path(args.slug), data)
-    print(f"appended run to {ledger_path(args.slug)}")
+    print(f"appended run to {ledger_path(args.slug)}\nsaved, compare every price with what you meant:")
+    for name in ("summary", "constraint", "evidence", "action", "framework", "correction", "fit"):
+        if getattr(args, name):
+            print(f"  {name}: {getattr(args, name)}")
+    for pair in args.model or []:
+        print(f"  model: {pair}")
 
 
 def cmd_resolve(args) -> None:
+    check_prices(args)
     data = load(args.slug)
-    try:
-        presc = data["prescriptions"][args.index]
-    except IndexError:
+    if not 0 <= args.index < len(data["prescriptions"]):
         die(f"no prescription at index {args.index} "
             f"(ledger has {len(data['prescriptions'])})")
+    presc = data["prescriptions"][args.index]
     presc["status"] = args.status
     presc["result"] = args.result
     write_json(ledger_path(args.slug), data)
-    print(f"prescription {args.index} -> {args.status}")
+    print(f"prescription {args.index} -> {args.status}\nsaved, compare every price with what you meant:\n  result: {args.result}")
 
 
 def cmd_validate(args) -> None:
     p = ledger_path(args.slug)
     load(args.slug)
     print(f"{p}: valid")
+
+
+def text_options(p) -> None:
+    p.add_argument("--stdin", action="store_true", help='read the text as "name: value" lines, one option per line')
+    p.add_argument("--as-written", action="store_true", help="save text that looks like a price the shell cut off")
 
 
 def main() -> None:
@@ -261,8 +339,9 @@ def main() -> None:
     p.add_argument("--fit", choices=FIT)
     p.set_defaults(func=cmd_init)
 
-    p = sub.add_parser("open", help="read a ledger (adds _open_prescriptions)")
+    p = sub.add_parser("open", help="read a ledger: corrections, facts and open advice first, then recent history")
     p.add_argument("slug")
+    p.add_argument("--all", action="store_true", help="print the whole history")
     p.set_defaults(func=cmd_open)
 
     p = sub.add_parser("append", help="record this run (the write rule)")
@@ -278,6 +357,7 @@ def main() -> None:
     p.add_argument("--correction")
     p.add_argument("--allow-unresolved", action="store_true",
                    help="preserve open advice when unrelated or its outcome is unavailable")
+    text_options(p)
     p.set_defaults(func=cmd_append)
 
     p = sub.add_parser("resolve", help="record what happened to a prescription")
@@ -285,13 +365,14 @@ def main() -> None:
     p.add_argument("--index", type=int, required=True)
     p.add_argument("--status", choices=STATUSES, required=True)
     p.add_argument("--result", required=True)
+    text_options(p)
     p.set_defaults(func=cmd_resolve)
 
     p = sub.add_parser("validate", help="check a ledger against the schema")
     p.add_argument("slug")
     p.set_defaults(func=cmd_validate)
 
-    args = ap.parse_args()
+    args = ap.parse_args(fields_from_stdin(sys.argv[1:]))
     args.func(args)
 
 
