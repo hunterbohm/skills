@@ -33,6 +33,8 @@ def render() -> str:
     for entrypoint in sorted(SKILLS_ROOT.rglob("SKILL.md")):
         skill = entrypoint.parent
         relative = skill.relative_to(SKILLS_ROOT)
+        if len(relative.parts) < 2:
+            raise SystemExit(f"skill must live in a category: {skill}")
         grouped.setdefault(relative.parts[0], []).append(skill)
 
     lines = [

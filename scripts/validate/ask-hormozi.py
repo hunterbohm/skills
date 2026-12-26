@@ -103,9 +103,10 @@ def main() -> None:
         if "Hormozi" not in description:
             fail(errors, "SKILL.md description must name Hormozi")
     # Seven steps with a completion criterion each; the closing sentence is step 7's. Rewording or adding one is fine.
-    kept = len(re.findall(r"(?m)^(?:## \d+\. |Completion criterion:|The response is complete only when)", skill_text))
-    if kept < 14:
-        fail(errors, f"SKILL.md lost a step or a completion criterion: {kept} of 14 left")
+    for what, mark in (("steps", r"## \d+\. "), ("completion criteria", r"Completion criterion:|The response is complete only when")):
+        kept = len(re.findall(rf"(?m)^(?:{mark})", skill_text))
+        if kept < 7:
+            fail(errors, f"SKILL.md lost some of its {what}: {kept} of 7 left")
     # Four branches: the skill diagnoses and prescribes. Producing the artifact
     # ("Execute") was retired — an artifact request is an Advise request.
     for branch in ("Explain", "Advise", "Audit", "Verify"):
