@@ -255,7 +255,7 @@ def main():
         assert rem.returncode == 0 and 'codex' in rem.stdout, rem.stderr + rem.stdout
 
         # A dropped connection is silent: without a keepalive ssh waits until the inventory's whole time limit has passed.
-        (fake / 'ssh').write_text('#!/bin/sh\ncat >/dev/null\ncase "$*" in *ServerAliveInterval=5*) echo "[]";; *) exit 255;; esac\n')
+        (fake / 'ssh').write_text('#!/bin/sh\ncat >/dev/null\ncase "$*" in *"ServerAliveInterval=5 -o ServerAliveCountMax=4 "*) echo "[]";; *) exit 255;; esac\n')
         for script in ('harnesses.py', 'connections.py'):
             rem = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
             assert rem.returncode == 0, f'{script} --host gives ssh no keepalive'
