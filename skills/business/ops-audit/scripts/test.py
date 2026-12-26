@@ -212,6 +212,14 @@ def main():
         refused('pass --note', w, 'report-format', 'ended')
         assert ws('step', w, 'report-format', 'ended', '--note', 'Owner: two cycles done, decide now').returncode == 0
         refused('is not a move status', w, 'calendar-prep-check', 'live', '--note', 'x')
+        # An ended hold that the owner now hands over: the old status has no meaning for a move, and the refusal says what to do.
+        moved = changed(approved, 'cards', 3, 'verdict', value='leverage move'); ended = json.loads((w / 'state.json').read_text())
+        out = ws('plan', workspace(d, moved, ended, 'moved')); assert out.returncode == 1 and 'into or out of a hold, delete its entry' in out.stderr, out
+        ended['steps'].pop('report-format'); assert ws('plan', workspace(d, moved, ended, 'moved')).returncode == 0
+        # Recording a step leaves the file's permissions, and a link to it, as they were.
+        linked = workspace(d, approved, astate, 'linked'); real = d / 'real-state.json'; (linked / 'state.json').rename(real); real.chmod(0o664); (linked / 'state.json').symlink_to(real)
+        assert ws('step', linked, 'meeting-actions', 'approved', '--note', 'go').returncode == 0
+        assert (linked / 'state.json').is_symlink() and real.stat().st_mode & 0o777 == 0o664 and '"go"' in real.read_text()
         assert json.loads((w / 'state.json').read_text())['revision'] == 1, 'status changes do not touch the plan revision'
 
         # Harness discovery finds known stores by convention and unknown session folders by shape; metadata only.

@@ -7,7 +7,7 @@
 The plan prints as chat text. Step status moves forward only, in plan order, and never touches the plan revision.
 """
 from __future__ import annotations
-import argparse, json, os, sys, tempfile
+import argparse, json, os, shutil, sys, tempfile
 from datetime import date
 from pathlib import Path
 from validator import COMPLETE, STATUSES_BY_KIND, step_kind, step_statuses, validate_roadmap, validate_state, validate_steps_against
@@ -16,10 +16,10 @@ from validator import COMPLETE, STATUSES_BY_KIND, step_kind, step_statuses, vali
 def fail(message): raise ValueError(message)
 def load(path): return json.loads(Path(path).read_text(encoding="utf-8"))
 def atomic(path, text):
-    path = Path(path); fd, tmp = tempfile.mkstemp(prefix=".", dir=path.parent)
+    path = Path(path).resolve(); fd, tmp = tempfile.mkstemp(prefix=".", dir=path.parent)  # a linked file stays linked
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text); f.flush(); os.fsync(f.fileno())
-        os.replace(tmp, path)
+        shutil.copymode(path, tmp); os.replace(tmp, path)  # mkstemp makes a file only this user can read
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 def documents(workspace):
