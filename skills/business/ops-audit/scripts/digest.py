@@ -185,7 +185,7 @@ def codex_unattended(path):
     with open(path, "rb") as f: first = f.readline()
     if b'"session_meta"' not in first: return False
     try: source = json.loads(first)["payload"].get("source")
-    except (ValueError, KeyError, AttributeError): return False
+    except (ValueError, KeyError, TypeError, AttributeError): return False
     return source == "exec" or isinstance(source, dict) and "subagent" in source
 
 
@@ -216,7 +216,7 @@ def run(root, harness, out, recent, largest, max_chars, min_bytes):
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f: json.dump(index, f, indent=1)
     dates = [m["first"] for m in index["sampled"] if m["first"]] + [m["last"] for m in index["sampled"] if m["last"]]
     print(f"{harness}: {len(picked)} of {eligible} sessions digested into {out}; dates {min(dates) if dates else '?'} to {max(dates) if dates else '?'}")
-    if agents: print(f"{harness}: left out {agents} files that an agent or a script started; the owner did not type those requests.")
+    if agents: print(f"{harness}: left out {agents} sessions that an agent or a script started; their requests are not taken as the owner's words.")
     silent = sum(not m["owner_turns"] for m in index["sampled"])
     if silent: print(f"{harness}: {silent} of {len(picked)} digests hold no owner turn. If that is most of them, this reader does not know the format: record a stated limit.")
 
@@ -283,6 +283,8 @@ def self_test():
         for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}}), ("script", "exec")):
             with open(os.path.join(cx, name + ".jsonl"), "w") as f: f.writelines(json.dumps(r) + "\n" for r in ({"type": "session_meta", "payload": {"source": source}}, codex_row(f"asked by {name}")))
         assert [os.path.basename(f) for f in sample(cx, 20, 10, 0)[0]] == ["owner.jsonl"], "a Codex session that an agent or a script started is not the owner's"
+        with open(os.path.join(cx, "owner.jsonl"), "w") as f: f.write('["session_meta"]\n')
+        assert sample(cx, 20, 10, 0)[3] == 2, "a first row of another shape is not a crash"
         os.remove(os.path.join(cx, "owner.jsonl"))
         try: run(cx, "codex", os.path.join(tmp, "cx-out"), 20, 10, 6000, 0); raise AssertionError("no owner session must fail loudly")
         except SystemExit as e: assert "2 started by an agent or a script, 0 under" in str(e), e
