@@ -49,6 +49,8 @@ def render() -> str:
         lines.extend([f"## {category.replace('-', ' ').title()}", ""])
         for skill in skills:
             values = frontmatter(skill / "SKILL.md")
+            if not {"name", "description"} <= values.keys():
+                raise SystemExit(f"missing name or description: {skill / 'SKILL.md'}")
             name = values["name"]
             title = display_name(skill, name)
             path = skill.relative_to(REPO_ROOT).as_posix()

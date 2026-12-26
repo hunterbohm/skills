@@ -155,8 +155,8 @@ def validate_skill(skill: pathlib.Path, check: Validation) -> None:
             continue
         text = path.read_text(encoding="utf-8")
         check.require(not re.search(r"/(Users|home)/\w", text), f"{path}: leaks an absolute workstation path")
-        if path.suffix == ".md":  # every page, not only SKILL.md: an agent follows a path wherever it reads it. Words after the path are arguments.
-            for reference in re.findall(r"`((?:references|scripts|assets|fixtures|evals)/[^`\s]+)[^`]*`", text):
+        if path.suffix.lower() == ".md":  # every page, not only SKILL.md: an agent follows a path wherever it reads it
+            for reference in re.findall(r"(?:`|<[^>`]+>/)((?:references|scripts|assets|fixtures|evals)/[^`\s\"']+)", text):
                 check.require((skill / reference).exists(), f"{path}: missing referenced path {reference}")
 
     validate_openai_yaml(skill, check)
