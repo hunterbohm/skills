@@ -262,6 +262,12 @@ def main():
         rem = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
         assert rem.returncode == 0 and 'codex' in rem.stdout, rem.stderr + rem.stdout
 
+        # A dropped connection is silent: without a keepalive ssh waits until the inventory's whole time limit has passed.
+        (fake / 'ssh').write_text('#!/bin/sh\ncat >/dev/null\ncase "$*" in *"ServerAliveInterval=5 -o ServerAliveCountMax=4 "*) echo "[]";; *) exit 255;; esac\n')
+        for script in ('harnesses.py', 'connections.py'):
+            rem = subprocess.run([sys.executable, str(ROOT / 'scripts' / script), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
+            assert rem.returncode == 0, f'{script} --host gives ssh no keepalive'
+
         # The connections inventory names connector CLIs, MCP servers per harness, and secret stores, by name and sign-in state only.
         chome = d / 'chome'; (chome / '.codex').mkdir(parents=True); (chome / '.config/opencode').mkdir(parents=True)
         (chome / '.claude.json').write_text(json.dumps({'mcpServers': {'gmail': {'command': 'x', 'env': {'TOKEN': 'sekrit-value-123'}}}}))
