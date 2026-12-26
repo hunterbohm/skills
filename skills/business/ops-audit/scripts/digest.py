@@ -50,8 +50,8 @@ def text_of(content):
 
 
 # User rows the harness writes, not the owner. Matched by exact wrapper: an owner may paste markup or start with a tag.
-CLAUDE_HARNESS = re.compile(r"\s*<(?:task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|system-reminder)>")
-CODEX_HARNESS = re.compile(r"\s*(?:# AGENTS\.md instructions for |<(?:environment_context|user_instructions|skill|turn_aborted)>)")
+CLAUDE_HARNESS = re.compile(r"\s*<(task-notification|local-command-stdout|local-command-stderr|local-command-caveat|bash-stdout|system-reminder)>.*</\1>", re.S)
+CODEX_HARNESS = re.compile(r"\s*(?:# AGENTS\.md instructions for [^\n]*\n\s*<INSTRUCTIONS>|<(environment_context|user_instructions|skill|turn_aborted)>.*</\1>)", re.S)
 
 
 def typed(text):
@@ -62,17 +62,15 @@ def typed(text):
 
 
 def turns_claude(rows):
-    queued = set()  # messages sent while the agent was working; some are stored again as a user row
     for r in rows:
-        a = r.get("attachment") if r.get("type") == "attachment" else None
+        a = r.get("attachment") if r.get("type") == "attachment" else None  # a message sent while the agent was working
         if isinstance(a, dict) and a.get("type") == "queued_command" and a.get("commandMode") == "prompt":
-            text = text_of(a.get("prompt"))[0].strip(); queued.add(text)
+            text = text_of(a.get("prompt"))[0]
             yield "harness" if a.get("isMeta") or CLAUDE_HARNESS.match(text) else "user", text, [], r.get("timestamp"), r.get("cwd"); continue
         if r.get("type") not in ("user", "assistant") or r.get("isSidechain"): continue
         m = r.get("message") or {}; text, tools = text_of(m.get("content")); role = r["type"]
         if role == "user" and text.strip():
             if r.get("isMeta") or r.get("isCompactSummary") or CLAUDE_HARNESS.match(text): role = "harness"
-            elif text.strip() in queued: continue
             else: text = typed(text)
         yield role, text, tools, r.get("timestamp"), r.get("cwd")
 
@@ -138,8 +136,9 @@ def digest_one(path, harness, max_chars):
     for role, txt, _, _, _ in turns:
         if role == "user" and txt.strip(): finals.append([""])
         elif finals and role == "assistant" and txt.strip(): finals[-1][-1] = txt
-        elif finals and role == "harness" and finals[-1][-1] and len(finals[-1]) < 2: finals[-1].append("")
-    finals = [[t for t in reply if t] for reply in finals]
+        elif finals and role == "harness" and finals[-1][-1]: finals[-1].append("")
+    finals = [[t for t in replies if t] for replies in finals]
+    finals = [replies if len(replies) <= 6 else replies[:1] + replies[-5:] for replies in finals]
     head = [f"# {os.path.basename(path)}", f"harness: {harness}", f"file: {path}", f"size: {os.path.getsize(path)} bytes",
             f"when: {str(stamps[0])[:16] if stamps else '?'} to {str(stamps[-1])[:16] if stamps else '?'}", f"project: {redact(cwds[0]) if cwds else '?'}",
             f"turns: {len(user_turns)} owner, {sum(1 for r in turns if r[0] == 'assistant')} agent", "tools: " + (", ".join(f"{k}×{v}" for k, v in sorted(tools.items(), key=lambda x: -x[1])[:12]) or "none"), ""]
@@ -147,7 +146,7 @@ def digest_one(path, harness, max_chars):
     per_turn = max(120, max_chars // max(1, min(len(user_turns), 40)) // 2)
     for i, (txt, ts) in enumerate(user_turns[:60]):
         line = f"OWNER {str(ts)[11:16] if ts else ''}: {cap(redact(txt), per_turn)}"
-        chunk = "\n".join([line] + [f"  AGENT: {cap(redact(t), per_turn // 2)}" for t in finals[i]])
+        chunk = "\n".join([line] + [f"  AGENT: {cap(redact(t), per_turn // 2 // len(finals[i]))}" for t in finals[i]])
         if budget - len(chunk) < 0: body.append("… (digest capped)"); break
         body.append(chunk); budget -= len(chunk)
     return "\n".join(head + body) + "\n", {"file": path, "harness": harness, "bytes": os.path.getsize(path), "first": str(stamps[0])[:10] if stamps else None, "last": str(stamps[-1])[:10] if stamps else None, "owner_turns": len(user_turns), "tools": tools, "project": redact(cwds[0]) if cwds else None}
@@ -163,9 +162,18 @@ def record_pattern(harness):
     return os.path.join("**", "*.jsonl")
 
 
+def codex_subagent(path):
+    """Codex keeps sessions where one agent briefed another beside the owner's; the first row says which is which."""
+    with open(path, "rb") as f: first = f.readline()
+    if b'"session_meta"' not in first or b'"subagent"' not in first: return False
+    try: source = json.loads(first)["payload"].get("source")
+    except (ValueError, KeyError, AttributeError): return False
+    return isinstance(source, dict) and "subagent" in source
+
+
 def sample(root, recent, largest, min_bytes, pattern=None):
     matched = glob.glob(os.path.join(glob.escape(root), pattern or os.path.join("**", "*.jsonl")), recursive=True)
-    agents = {f for f in matched if "subagents" in os.path.relpath(f, root).split(os.sep)}  # one agent briefing another
+    agents = {f for f in matched if "subagents" in os.path.relpath(f, root).split(os.sep) or codex_subagent(f)}
     files = [f for f in matched if f not in agents and os.path.getsize(f) >= min_bytes]
     by_time = sorted(files, key=os.path.getmtime, reverse=True)[:recent]
     by_size = sorted(files, key=os.path.getsize, reverse=True)[:largest]
@@ -216,15 +224,26 @@ def self_test():
                 user("WORDS-ONE"), agent("ANSWER-ONE"), user("<task-notification>INJECTED</task-notification>"), agent("ANSWER-AFTER-NOTICE"),
                 user("<command-name>/audit</command-name>\n<command-args>WORDS-TWO</command-args>"), user("<local-command-stdout>INJECTED</local-command-stdout>"),
                 user("<bash-input>WORDS-THREE</bash-input>"), user("<bash-stdout>INJECTED</bash-stdout>"), user("<div> WORDS-FOUR is broken again"),
-                {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "WORDS-FIVE"}}, user("WORDS-FIVE")]
+                {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "WORDS-FIVE"}}, user("WORDS-FIVE"), user("<task-notification> WORDS-SIX is a tag I typed"),
+                agent("REPLY-A"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-B"), user("<task-notification>INJECTED</task-notification>"), agent("REPLY-C")]
         with open(os.path.join(who, "a.jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in rows)
         with open(os.path.join(who, "x", "subagents", "agent-1.jsonl"), "w") as f: f.write(_j.dumps(user("INJECTED task for a subagent")) + "\n")
         run(os.path.join(tmp, "who"), "claude-code", os.path.join(tmp, "who-out"), 20, 10, 6000, 0)
         found = glob.glob(os.path.join(tmp, "who-out", "*.md")); d = open(found[0], encoding="utf-8").read()
-        assert len(found) == 1 and "INJECTED" not in d and "turns: 5 owner" in d and d.count("WORDS-FIVE") == 1, d
-        for line in ("OWNER : WORDS-ONE\n  AGENT: ANSWER-ONE\n  AGENT: ANSWER-AFTER-NOTICE", "OWNER : /audit WORDS-TWO", "OWNER : ! WORDS-THREE", "OWNER : <div> WORDS-FOUR"): assert line in d, (line, d)
+        assert len(found) == 1 and "INJECTED" not in d and "turns: 7 owner" in d and d.count("WORDS-FIVE") == 2, d
+        for line in ("OWNER : WORDS-ONE\n  AGENT: ANSWER-ONE\n  AGENT: ANSWER-AFTER-NOTICE", "OWNER : /audit WORDS-TWO", "OWNER : ! WORDS-THREE", "OWNER : <div> WORDS-FOUR", "  AGENT: REPLY-A\n  AGENT: REPLY-B\n  AGENT: REPLY-C"): assert line in d, (line, d)
+        long_turn = os.path.join(tmp, "long-turn", "s"); os.makedirs(long_turn)
+        with open(os.path.join(long_turn, "a.jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in (user("w " * 9000), agent("x " * 9000), user("<task-notification>n</task-notification>"), agent("y " * 9000)))
+        run(os.path.join(tmp, "long-turn"), "claude-code", os.path.join(tmp, "long-turn-out"), 20, 10, 6000, 0)
+        d = open(glob.glob(os.path.join(tmp, "long-turn-out", "*.md"))[0], encoding="utf-8").read(); assert "OWNER : w w" in d and "AGENT: x x" in d and "AGENT: y y" in d, "one long turn must fit the digest"
         codex_row = lambda text: {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
-        assert [t[1] for t in turns_codex(map(codex_row, ("# AGENTS.md instructions for /p", "<environment_context>x</environment_context>", "# AGENTS.md is wrong, fix it"))) if t[0] == "user"] == ["# AGENTS.md is wrong, fix it"]
+        kept = ["# AGENTS.md instructions for tests are wrong, fix them", "<skill> is missing its closing tag"]
+        injected = ["# AGENTS.md instructions for /p\n\n<INSTRUCTIONS>\nx\n</INSTRUCTIONS>", "<environment_context>x</environment_context>", "<skill>\nx\n</skill>"]
+        assert [t[1] for t in turns_codex(map(codex_row, injected + kept)) if t[0] == "user"] == kept
+        cx = os.path.join(tmp, "cx"); os.makedirs(cx)
+        for name, source in (("owner", "cli"), ("helper", {"subagent": {"other": "x"}})):
+            with open(os.path.join(cx, name + ".jsonl"), "w") as f: f.writelines(_j.dumps(r) + "\n" for r in ({"type": "session_meta", "payload": {"source": source}}, codex_row(f"asked by {name}")))
+        assert [os.path.basename(f) for f in sample(cx, 20, 10, 0)[0]] == ["owner.jsonl"], "a Codex subagent session is not the owner's"
         # Harnesses that wrap each turn in a "message" row are read by the role inside it.
         assert [t[:3] for t in turns_generic([{"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}}, {"type": "message", "message": {"role": "toolResult", "content": "x"}}])] == [("user", "hi", [])]
         long_root = os.path.join(tmp, "long"); deep = os.path.join(long_root, "-Users-owner-Library-CloudStorage-GoogleDrive-owner-example-com-My-Drive-clients-acme-corporation-operations-platform-billing"); os.makedirs(deep)
