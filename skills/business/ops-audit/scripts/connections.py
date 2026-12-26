@@ -193,8 +193,8 @@ def remote(host, as_json):
     proc = subprocess.run(["ssh", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=4", host, "exec \"$SHELL\" -lc 'python3 - inventory --json'"], input=script, capture_output=True, text=True, timeout=240)
     if proc.returncode != 0: raise SystemExit(f"remote inventory failed on {host}: {proc.stderr.strip()[:300]}")
     dec = json.JSONDecoder(); rows = None
-    for i, ch in enumerate(proc.stdout):
-        if ch == "[":
+    for i in range(len(proc.stdout)):
+        if proc.stdout.startswith(("[]", "[{", "[\n"), i):   # a banner may hold "[1]"
             try: rows, _ = dec.raw_decode(proc.stdout, i); break
             except ValueError: continue
     if rows is None: raise SystemExit(f"remote inventory on {host} returned no list: {proc.stdout.strip()[:300]}")
