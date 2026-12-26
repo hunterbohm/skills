@@ -260,7 +260,7 @@ def main():
         fake = d / 'bin'; fake.mkdir(); (fake / 'ssh').write_text('#!/bin/sh\necho "[2026-09-02 09:00] Welcome to acme-build-01"\ncat >/dev/null\necho \'[{"harness":"codex","root":"/r","format":"jsonl","files":1,"bytes":10,"oldest":"2026-01-01","newest":"2026-01-02"}]\'\n'); (fake / 'ssh').chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
         rem = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--host', 'acme-build-01'], text=True, capture_output=True, env=env)
-        assert rem.returncode == 0 and 'codex' in rem.stdout, rem.stderr + rem.stdout
+        assert rem.returncode == 0 and 'codex' in rem.stdout and ' jsonl ' in rem.stdout, 'the table marks each format: mining.md reads it there. ' + rem.stderr + rem.stdout
 
         # A dropped connection is silent: without a keepalive ssh waits until the inventory's whole time limit has passed.
         (fake / 'ssh').write_text('#!/bin/sh\ncat >/dev/null\ncase "$*" in *"ServerAliveInterval=5 -o ServerAliveCountMax=4 "*) echo "[]";; *) exit 255;; esac\n')
