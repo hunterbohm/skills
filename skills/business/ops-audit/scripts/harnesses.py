@@ -9,7 +9,7 @@ sessions-like folder full of records is reported as "unknown" so the owner can n
 Nothing is opened beyond file names, sizes, and modification times.
 """
 from __future__ import annotations
-import argparse, datetime as dt, glob, json, os, subprocess, sys
+import argparse, datetime as dt, glob, json, os, re, subprocess, sys
 
 # name, roots (globs relative to home), record glob inside a root, format
 KNOWN = [
@@ -56,8 +56,7 @@ def inventory(home):
     for name, roots, pattern, fmt in KNOWN:
         for root_glob in roots:
             for root in glob.glob(glob.escape(home) + root_glob[1:]):
-                if not os.path.isdir(root) and not os.path.isfile(root): continue
-                stat = scan_root(root, pattern) if os.path.isdir(root) else scan_root(os.path.dirname(root), os.path.basename(root))
+                stat = scan_root(root, pattern)
                 if stat:
                     found.append({"harness": name, "root": root, "format": fmt, **stat})
                     if os.path.realpath(root) != home_real: claimed.add(os.path.realpath(root))  # a store rooted at home must not claim the whole home
@@ -66,13 +65,18 @@ def inventory(home):
         if not os.path.isdir(dot) or any(s in dot for s in SKIP): continue
         for cur, dirs, files in os.walk(dot):
             depth = cur[len(dot):].count(os.sep)
-            if depth > 3: dirs[:] = []; continue
             if any(s in cur for s in SKIP): dirs[:] = []; continue
             if os.path.basename(cur).lower() in GENERIC_DIRS and os.path.realpath(cur) not in claimed and not any(os.path.realpath(cur).startswith(c + os.sep) for c in claimed):
-                records = [os.path.join(cur, f) for f in files if f.endswith(GENERIC_EXT)]
-                if len(records) >= 3:
-                    stat = scan_root(cur, "**/*")
+                # Some agents file sessions by day (sessions/2026/09/01/...). A path without year and month does not count: an editor's file history is nested too.
+                nested = glob.glob(os.path.join(glob.escape(cur), "20[0-9][0-9]*/**/*"), recursive=True)
+                dated = [f for f in nested if re.match(r"20\d\d[/-]\d\d([/-]|$)", os.path.dirname(os.path.relpath(f, cur))) and os.path.isfile(f)]
+                records = [f for f in files + dated if f.endswith(GENERIC_EXT) and f[0] != "."]
+                stat = scan_root(cur, "**/*") if len(records) >= 3 else None
+                if stat:
                     found.append({"harness": "unknown", "root": cur, "format": "mixed", **stat}); claimed.add(os.path.realpath(cur)); dirs[:] = []
+            # Depth 3 is the last level reported, so open a depth-3 folder only when its name can match. Package caches keep most of their folders there.
+            if depth == 2: dirs[:] = [d for d in dirs if d.lower() in GENERIC_DIRS]
+            elif depth > 2: dirs[:] = []
     return found
 
 

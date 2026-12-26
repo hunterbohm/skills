@@ -45,7 +45,7 @@ def quiet_bin(directory):
     """The whole PATH for a probe, so it sees and starts only what a test plants, never the host's own CLIs."""
     directory.mkdir(exist_ok=True)
     stub(directory, 'systemctl', 'exit 3'); stub(directory, 'launchctl', 'exit 0'); stub(directory, 'docker', 'exit 0')
-    (directory / 'touch').symlink_to(shutil.which('touch'))
+    for tool in ('touch', 'sleep'): (directory / tool).symlink_to(shutil.which(tool))
     return directory
 def closed_port():
     s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close(); return port
@@ -111,6 +111,15 @@ def main():
         bad = copy.deepcopy(FIXTURE)
         for step in bad['plan']['steps']: step['lane'] = 'parallel'
         rejected(bad, 'a plan needs a main lane', 'at least one main-lane step')
+        # Everything may stay by hand: a plan of holds alone has no order and no first move.
+        kept = copy.deepcopy(FIXTURE); kept.update(first_move=None, first_automation=None, first_automation_reason='The owner keeps all of it.')
+        for card in kept['cards']: card['verdict'] = 'keep human'
+        for step in kept['plan']['steps']: step['lane'] = 'parallel'
+        result = plan(d, kept); assert result.returncode == 0 and 'In order' not in result.stdout and result.stdout.count('[On hold]') == len(kept['cards']), result
+        rejected(changed(kept, 'first_move', value=kept['cards'][0]['id']), 'a hold is not a first move', 'a plan of holds has no first_move')
+        for key, base, reason in (('first_move', kept, 'a plan of holds has no first_move'), ('first_move', FIXTURE, 'must be first_move'), ('first_automation', FIXTURE, 'must be the first automation step'), ('first_automation', kept, 'names a card that is not an automation step')):
+            rejected(changed(changed(base, key, value='ghost'), 'first_automation_reason', value=None if key == 'first_automation' else base['first_automation_reason']), f'{key} names a real step', reason)
+        rejected(changed(FIXTURE, 'first_move', value=None), 'a plan in order starts with first_move', 'the first main-lane step must be first_move')
         manual = copy.deepcopy(FIXTURE); manual['cards'][1]['verdict'] = 'leverage move'; manual['cards'][1]['intervention'] = 'leverage move'
         manual['first_automation'] = None; manual['first_automation_reason'] = 'No safe automation has evidence yet.'
         result = plan(d, manual); assert result.returncode == 0 and 'No safe automation has evidence yet.' in result.stdout
@@ -127,7 +136,7 @@ def main():
         bad = copy.deepcopy(FIXTURE); bad['roadmap_id'] = 'id with spaces'; rejected(bad, 'identifier', 'roadmap_id must contain only')
 
         # An incomplete audit prints the stopping point and carries no plan.
-        partial = copy.deepcopy(FIXTURE); partial.update({'incomplete': True, 'stopping_point': 'consent interview', 'cards': [], 'plan': None, 'first_move': None, 'first_automation': None, 'first_automation_reason': None})
+        partial = copy.deepcopy(FIXTURE); partial.update({'business': 'unknown', 'incomplete': True, 'stopping_point': 'consent interview', 'cards': [], 'plan': None, 'first_move': None, 'first_automation': None, 'first_automation_reason': None})
         pstate = copy.deepcopy(STATE); pstate.update({'incomplete': True, 'stopped_at': 'consent interview'})
         result = plan(d, partial, pstate); assert result.returncode == 0 and 'consent interview' in result.stdout and '1. ' not in result.stdout
         partial['plan'] = FIXTURE['plan']; rejected(partial, 'incomplete roadmap cannot carry a plan', 'incomplete roadmap cannot carry a plan', pstate)
@@ -219,6 +228,21 @@ def main():
         bhome = d / 'H[x]'; shutil.copytree(home, bhome)
         inv3 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(bhome), '--json'], text=True, capture_output=True).stdout)
         assert any(r['harness'] == 'claude-code' for r in inv3), 'bracketed home must still be scanned'
+        # Depth 3 under a dot directory is the last level reported, whatever the folder name's case; depth 4 is not opened.
+        deep = d / 'deep'
+        for rel in ('.tool/a/b/Sessions', '.tool/a/b/c/sessions'):
+            (deep / rel).mkdir(parents=True)
+            for i in range(3): (deep / rel / f'{i}.jsonl').write_text('{}')
+        inv4 = json.loads(subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(deep), '--json'], text=True, capture_output=True).stdout)
+        assert [Path(r['root']).relative_to(deep).as_posix() for r in inv4] == ['.tool/a/b/Sessions'], inv4
+        # An unknown agent that files sessions by day is found; an editor's file history and macOS's ._ files are not sessions.
+        odd = d / 'odd'
+        for rel in ('.dayagent/sessions/2026/09/01', '.dashes/sessions/2026-09-01', '.editor/history/h1', '.keeper/history/2026/backups', '.mac/sessions'):
+            (odd / rel).mkdir(parents=True)
+            for i in range(3): (odd / rel / f"{'._' if 'mac' in rel else ''}{i}.json").write_text('{}')
+        for i in range(3): (odd / f'.folders/sessions/2026/09/{i}.json').mkdir(parents=True); (odd / '.links/sessions').mkdir(parents=True, exist_ok=True); (odd / f'.links/sessions/{i}.json').symlink_to(odd / 'gone')
+        inv5 = subprocess.run([sys.executable, str(ROOT / 'scripts/harnesses.py'), 'inventory', '--home', str(odd), '--json'], text=True, capture_output=True)
+        assert inv5.returncode == 0 and [(Path(r['root']).relative_to(odd).as_posix(), r['files']) for r in json.loads(inv5.stdout)] == [('.dashes/sessions', 3), ('.dayagent/sessions', 3)], inv5
         # A remote login banner before the JSON must not break the remote inventory.
         fake = d / 'bin'; fake.mkdir(); (fake / 'ssh').write_text('#!/bin/sh\necho "[2026-09-02 09:00] Welcome to acme-build-01"\ncat >/dev/null\necho \'[{"harness":"codex","root":"/r","format":"jsonl","files":1,"bytes":10,"oldest":"2026-01-01","newest":"2026-01-02"}]\'\n'); (fake / 'ssh').chmod(0o755)
         env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
@@ -242,6 +266,35 @@ def main():
         assert not any(r['kind'] == 'service' for r in rows), 'no Executor or Agent Vault planted, none listed'
         stub(cbin, 'composio', 'exit 1')
         assert by_name(connections(chome, cbin))['composio']['status'] == 'present, not signed in', 'a legacy Composio install that lost its sign-in still shows'
+
+        # A state is only as good as the question. gcloud and op exit 0 with no account at all, gh may answer on stderr, Bitwarden's
+        # `status` exits 0 either way, and no known stripe or himalaya command tells signed in from signed out.
+        sbin = quiet_bin(d / 'sbin')
+        for name, body in (('gcloud', ''), ('op', 'echo owner@example.com'), ('gh', 'echo "Logged in" >&2'), ('bw', '[ "$1 $2" != "login --check" ]'), ('stripe', 'touch "$0.ran"'), ('himalaya', 'touch "$0.ran"')): stub(sbin, name, body)
+        states = {n: r['status'] for n, r in by_name(connections(chome, sbin)).items()}
+        assert states == {'gcloud': 'present, not signed in', 'op': 'signed in', 'gh': 'signed in', 'bw': 'present, not signed in', 'stripe': 'present, state unknown', 'himalaya': 'present, state unknown'}, states
+        stub(sbin, 'gcloud', 'echo owner@example.com'); stub(sbin, 'op', '')
+        assert [r['status'] for n, r in sorted(by_name(connections(chome, sbin)).items()) if n in ('gcloud', 'op')] == ['signed in', 'present, not signed in']
+        assert not list(sbin.glob('*.ran')), 'a CLI whose state cannot be told is not started'
+        for bad in ('http://127.0.0.1:port', 'http://[::1'): assert 'executor' not in by_name(connections(chome, sbin, EXECUTOR_URL=bad)), 'an address that cannot be read is no service, not a crash'
+
+        # MCP servers: Claude Code also keeps them per project, and a server's own settings are not servers.
+        mhome = d / 'mhome'; (mhome / '.hermes').mkdir(parents=True); mbin = quiet_bin(d / 'mbin')
+        mail = {'mcpServers': {'mail': {'command': 'x'}, 'crm': {'command': 'x'}}}
+        (mhome / '.claude.json').write_text(json.dumps({'mcpServers': {'mail': {'command': 'x'}}, 'projects': {'/a': mail, '/b': mail, '/c': {'mcpServers': {'shop': {}}}, '/d': {}}}))
+        (mhome / '.hermes/config.yaml').write_text('model: x\nmcp_servers:  # tools\n  notion:\n    env:\n      TOKEN: sekrit\n\n  # paused\n  "linear": {command: x}\nother:\n  thing:\n')
+        found = [(r['harness'], r['name'], r['status']) for r in json.loads(connections(mhome, mbin).stdout)]
+        assert found == [('claude-code', 'mail', 'configured'), ('claude-code', 'crm', 'configured in 2 projects'), ('claude-code', 'shop', 'configured in 1 project'),
+                         ('hermes', 'linear', 'configured'), ('hermes', 'notion', 'configured')], found
+        toml = d / 'old.toml'; toml.write_text('[mcp_servers.notion]\ncommand = "x"\n[mcp_servers.notion.env]\nTOKEN = "sekrit"\n[mcp_servers."my crm"]\ncommand = "x"\n')
+        old = subprocess.run([sys.executable, '-c', 'import sys; sys.modules["tomllib"] = None; import connections; print(connections.mcp_names(sys.argv[1], "toml:mcp_servers"))', str(toml)], cwd=ROOT / 'scripts', text=True, capture_output=True)
+        assert old.stdout == "['my crm', 'notion']\n", ('Python before 3.11 has no TOML reader', old)
+
+        # Status checks run side by side: each of these two CLIs answers only once the other has started.
+        pbin = quiet_bin(d / 'pbin')
+        for one, other in (('gog', 'glab'), ('glab', 'gog')): stub(pbin, one, f'touch "{pbin}/{one}.up"; while [ ! -e "{pbin}/{other}.up" ]; do sleep 0.05; done')
+        both = by_name(connections(chome, pbin))
+        assert both['gog']['status'] == both['glab']['status'] == 'signed in', both
 
         # A self-hosted Executor shows as a service from its health endpoint, its Docker container, or its CLI.
         ebin = quiet_bin(d / 'ebin')
