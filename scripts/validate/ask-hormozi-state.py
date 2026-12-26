@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     install()
     env = {**os.environ, 'XDG_CONFIG_HOME': str(base / 'config')}
     env.pop('ASK_HORMOZI_ADVISORY_ROOT', None)
-    def run(*args, overrides=None, ok=True):
-        result = subprocess.run(['python3', str(package / 'scripts/ledger.py'), *args],
+    def run(*args, overrides=None, ok=True, stdin=None):
+        result = subprocess.run(['python3', str(package / 'scripts/ledger.py'), *args], input=stdin,
                                 env={**env, **(overrides or {})}, capture_output=True, text=True)
         assert (result.returncode == 0) == ok, (args, result.stdout, result.stderr)
         return result
@@ -65,4 +65,49 @@ with tempfile.TemporaryDirectory(prefix='ask-hormozi-state-') as tmp:
     run('append', 'fictional-roofing', '--branch', 'advise', '--summary', 'Rejected', '--allow-unresolved', ok=False)
     assert state.read_bytes() == prior and victim.read_text() == 'unchanged'
     assert config.read_bytes() == config_before
-print('Ask Hormozi external-state tests passed: replacement, context/history preservation, unsafe roots, config and symlinks')
+    # A price the shell cut off is refused; the same price through a heredoc is saved whole and printed back.
+    run('init', 'prices')
+    prices = data / 'prices/advisory.json'
+    before = prices.read_bytes()
+    for damaged in ['sell at ,500/month', 'charge .5k', '00/mo to start']:
+        refused = run('append', 'prices', '--branch', 'advise', '--summary', damaged, ok=False)
+        assert refused.returncode == 2 and 'nothing was saved' in refused.stderr, refused.stderr
+    assert prices.read_bytes() == before
+    text = "summary: They can't sell at $4,500/month\naction: Start at $2,500,\n  note: then $4,500\nmodel: price=$4,500/month\n"
+    saved = run('append', 'prices', '--branch', 'advise', '--stdin', stdin=text)
+    assert "They can't sell at $4,500/month" in saved.stdout and 'price=$4,500/month' in saved.stdout, saved.stdout
+    ledger = json.loads(prices.read_text())
+    assert ledger['model']['price'] == '$4,500/month' and ledger['prescriptions'][0]['action'] == 'Start at $2,500, note: then $4,500'
+    for fine in ['takes .5 hours', 'sold to 1 000 leads', 'reply rate .8% to 2%', 'open at 09 00']:
+        run('append', 'prices', '--branch', 'advise', '--summary', fine, '--allow-unresolved')
+    run('append', 'prices', '--branch', 'advise', '--summary', ',500 meant $4,500', '--as-written', '--allow-unresolved')
+    # Text that would be dropped, or land on another record, is refused.
+    before = prices.read_bytes()
+    run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--evidence', 'y', '--allow-unresolved', ok=False)
+    run('append', 'prices', '--branch', 'advise', '--summary', 'x', '--framework', 'y', '--allow-unresolved', ok=False)
+    run('resolve', 'prices', '--index', '-1', '--status', 'done', '--result', 'x', ok=False)
+    assert prices.read_bytes() == before
+    # A long history: corrections and open advice come first, old records are counted, --all prints everything.
+    long = json.loads(prices.read_text())
+    long['corrections'] = [{'date': '2026-01-01', 'rule': 'Do not propose schools as buyers.'}]
+    long['constraint_history'] = [{'date': '2026-01-01', 'constraint': 'leads', 'evidence': f'week {n}'} for n in range(40)]
+    long['runs'] = [{'date': '2026-01-01', 'branch': 'advise', 'summary': f'run {n}'} for n in range(40)]
+    prices.write_text(json.dumps(long))
+    printed = run('open', 'prices').stdout
+    view = json.loads(printed)
+    assert 'schools' in ''.join(printed.splitlines()[:10]) and view['_constraint_counts'] == {'leads': 40}
+    assert view['_open_prescriptions'][0]['index'] == 0 and view['runs'][-1]['summary'] == 'run 39' and '37 runs' in view['_older']
+    everything = json.loads(run('open', 'prices', '--all').stdout)
+    assert {key: everything[key] for key in long} == long
+    # Bad records and config are refused with the documented code, not a traceback.
+    prices.write_text(json.dumps({**long, 'prescriptions': ['x']}))
+    assert run('validate', 'prices', ok=False).returncode == 2
+    (base / 'odd/ask-hormozi').mkdir(parents=True)
+    (base / 'odd/ask-hormozi/config.json').write_text('[]')
+    assert run('root', overrides={'XDG_CONFIG_HOME': str(base / 'odd')}, ok=False).returncode == 2
+    # init makes the folder the caller named, but never below a missing parent such as an unmounted drive.
+    run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'named')})
+    assert (base / 'named/new/advisory.json').is_file()
+    run('init', 'new', overrides={'ASK_HORMOZI_ADVISORY_ROOT': str(base / 'drive/ledgers')}, ok=False)
+    assert not (base / 'drive').exists()
+print('Ask Hormozi external-state tests passed: replacement, context/history preservation, unsafe roots, config, symlinks, prices and long histories')

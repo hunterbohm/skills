@@ -33,11 +33,15 @@ python3 <skill>/scripts/ledger.py open <business-slug>
 
 Exit 4 means no ledger yet. If the user or workspace has already authorized memory here, run `init <slug> --business "Name"` immediately; otherwise offer to start one. A fictional label is not a reason to skip authorized memory. If the owner declines, proceed without it and do not ask again in the session.
 
+`open` prints the owner's corrections, the business facts and the open advice first, then how often each constraint came up and the three latest records of each history. Read all of it. `open <slug> --all` prints the whole history.
+
 When a ledger opens:
 
 1. **Check relevance before following up.** Review `_open_prescriptions` against the current question. Ask what happened only when the result could change the current diagnosis or recommendation, or the owner asks to revisit it. Leave unrelated prescriptions unchanged and continue with the new question; do not demand a progress report. When a relevant outcome is supplied, record it:
    ```bash
-   python3 <skill>/scripts/ledger.py resolve <slug> --index N --status done|tried|dropped --result "what happened, in numbers"
+   python3 <skill>/scripts/ledger.py resolve <slug> --index N --status done|tried|dropped --stdin <<'EOF'
+   result: what happened, in numbers
+   EOF
    ```
 2. **Reuse the saved business context.** `model` holds what is already known. Read relevant business documents the owner identifies before asking for missing or materially changed facts. Follow the short intake in `SKILL.md`; do not repeat the business background or require every model field to be filled.
 3. **Surface drift.** When stated numbers differ materially from `model`, say so and use the newer ones.
@@ -45,15 +49,21 @@ When a ledger opens:
 
 ## Write rule — before the final reply
 
-Once the recommendation is ready, save it before sending the final reply. One call records the run. Use `--model key=value` for useful business facts supported by the owner or identified documents, including newly learned offer or delivery context. Preserve other saved facts; resolve material conflicts before replacing them. Do not store whole documents or unconfirmed assumptions as business facts:
+Once the recommendation is ready, save it before sending the final reply. One call records the run. Use `--model key=value` for useful business facts supported by the owner or identified documents, including newly learned offer or delivery context. Preserve other saved facts; resolve material conflicts before replacing them. Do not store whole documents or unconfirmed assumptions as business facts. Send the text through a quoted heredoc, one `name: value` line per field. Inside double quotes the shell turns `$4,500` into `,500`:
 
 ```bash
-python3 <skill>/scripts/ledger.py append <slug> \
-  --branch advise --summary "one line" \
-  --constraint leads --evidence "what showed it" \
-  --action "the one highest-leverage action" --framework "framework applied" \
-  --model cac=400 --model gp_first_30d=1600
+python3 <skill>/scripts/ledger.py append <slug> --branch advise --stdin <<'EOF'
+summary: one line
+constraint: leads
+evidence: what showed it
+action: the one highest-leverage action, such as a $4,500/month plan
+framework: framework applied
+model: cac=400
+model: gp_first_30d=1600
+EOF
 ```
+
+`append` prints what it saved. Compare every price and number in it with what you meant.
 
 `append` requires an explicit choice while a prior prescription is still `open`: resolve it only when the owner supplies an outcome. Pass `--allow-unresolved` when outstanding advice is unrelated to the current question, or when a relevant result is unavailable. This preserves the old prescription unchanged while recording the new run. Never mark advice done, tried, or dropped merely to unblock a new answer. When a relevant result is unavailable, state the uncertainty and give conditional advice or ask for the necessary fact. Add `--correction "rule"` when the owner corrects a prior diagnosis or a framework misfire.
 
