@@ -223,22 +223,14 @@ def cmd_init(args) -> None:
     print(f"created {p}")
 
 
-def cmd_open(args) -> None:
-    data = load(args.slug)
-    data["_open_prescriptions"] = [
-        dict(p, index=i) for i, p in enumerate(data["prescriptions"])
-        if p.get("status") in ("open", "tried")
-    ]
-    if args.all:
-        print(json.dumps(data, indent=2, ensure_ascii=False))
-        return
+def print_brief(slug, data) -> None:
     # What must shape the answer comes first, one record per line: a reader that stops early still sees the corrections.
     view = {key: data[key] for key in ("business", "fit", "corrections", "model", "_open_prescriptions")}
     constraints = [c["constraint"] for c in data["constraint_history"] if isinstance(c, dict) and isinstance(c.get("constraint"), str)]
     view["_constraint_counts"] = {c: constraints.count(c) for c in dict.fromkeys(constraints)}
     older = {key: len(data[key]) - RECENT for key in HISTORY if len(data[key]) > RECENT}
     if older:
-        view["_older"] = ", ".join(f"{n} {key}" for key, n in older.items()) + f" not shown; open {args.slug} --all prints everything"
+        view["_older"] = ", ".join(f"{n} {key}" for key, n in older.items()) + f" not shown; open {slug} --all prints everything"
     view.update({key: data[key][-RECENT:] for key in HISTORY})
     view.update({key: value for key, value in data.items() if key not in view})
 
@@ -250,6 +242,17 @@ def cmd_open(args) -> None:
             return "{\n" + ",\n".join(f"    {one(k)}: {one(v)}" for k, v in value.items()) + "\n  }"
         return one(value)
     print("{\n" + ",\n".join(f"  {json.dumps(key)}: {lines(value)}" for key, value in view.items()) + "\n}")
+
+
+def cmd_open(args) -> None:
+    data = load(args.slug)
+    data["_open_prescriptions"] = [
+        dict(p, index=i) for i, p in enumerate(data["prescriptions"])
+        if p.get("status") in ("open", "tried")
+    ]
+    if not args.all:
+        return print_brief(args.slug, data)
+    print(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 def cmd_append(args) -> None:
